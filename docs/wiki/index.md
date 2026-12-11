@@ -11,11 +11,15 @@ This wiki is a dated record of decisions, findings and lessons. It does not desc
 
 ## Sources
 
-- [CFBD API](cfbd-api.md): tier, call budget, endpoints and data gaps, found in a probe on 2026-12-11.
+- [CFBD API](cfbd-api.md): tier, call budget, endpoints and data gaps, found in a probe on 2026-12-11. Backfill run, rate limits and raw data gaps added on 2026-12-11.
 
 ## Domain
 
 - [ESPN Bowl Mania rules](espn-bowl-mania-rules.md): what we know about scoring, locks and playoff games, and what is not confirmed.
+
+## Environment
+
+- [Dev environment](dev-environment.md): Windows Application Control blocks and the API key scope, found on 2026-12-11.
 
 ## People and process
 
