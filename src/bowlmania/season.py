@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import tomllib
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -17,10 +17,13 @@ class _Strict(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
 
 
-class PoolConfig(_Strict):
-    """The pool settings. A size of 0 means that the value is not set yet."""
+_Text = Annotated[str, Field(min_length=1)]
 
-    size: int = Field(ge=0)
+
+class PoolConfig(_Strict):
+    """The pool settings. A missing ``size`` means that the value is not set yet."""
+
+    size: int | None = Field(default=None, ge=1)
     optimizer: Literal["expected_points", "pool_win"]
 
 
@@ -32,30 +35,30 @@ class ScoringConfig(_Strict):
 
 
 class LockConfig(_Strict):
-    """The lock rule. An empty ``first_lock_utc`` means that ESPN has not posted it yet."""
+    """The lock rule. A missing ``first_lock_utc`` means that ESPN has not posted it yet."""
 
     rule: Literal["all_at_first_kickoff", "per_game_at_kickoff"]
-    first_lock_utc: str
+    first_lock_utc: _Text | None = None
 
 
 class GameEntry(_Strict):
-    """One bowl game. Empty strings mean that the template is not filled in yet."""
+    """One bowl game. A missing key means that the value is not set yet."""
 
-    game_id: str
-    bowl_name: str
-    home_team: str
-    away_team: str
-    kickoff_utc: str
+    game_id: _Text
+    bowl_name: _Text | None = None
+    home_team: _Text | None = None
+    away_team: _Text | None = None
+    kickoff_utc: _Text | None = None
 
 
 class SeasonConfig(_Strict):
-    """The settings for one season."""
+    """The settings for one season. A missing ``games`` list means that no game is set yet."""
 
     season: int = Field(ge=MIN_SEASON, le=MAX_SEASON)
     pool: PoolConfig
     scoring: ScoringConfig
     lock: LockConfig
-    games: list[GameEntry]
+    games: list[GameEntry] = Field(default_factory=list[GameEntry])
 
 
 def load_season(path: Path) -> SeasonConfig:

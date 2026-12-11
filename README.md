@@ -21,7 +21,19 @@ the code holds interfaces and stubs only.
 3. Run `uv run pre-commit install`.
 4. Copy `.env.example` to `.env` and set the values.
 
-The data root is `data/` by default. Set `BOWLMANIA_DATA_ROOT` to use another path.
+The data root is `data/` by default. Set `BOWLMANIA_DATA_ROOT` to use another path or URL.
+
+## Move data to S3
+
+The code reads and writes data only through `bowlmania.storage` and `bowlmania.tables`.
+The keys under the data root are the same as the S3 keys. To move the data:
+
+1. Run `uv sync --extra s3` to install `s3fs`.
+2. Run `aws s3 sync data/ s3://<bucket>/<prefix>/`.
+3. Set the environment variable `BOWLMANIA_DATA_ROOT` to `s3://<bucket>/<prefix>`.
+
+The code needs no change. `s3fs` reads AWS credentials from the standard AWS credential chain,
+such as `AWS_PROFILE`.
 
 ## Checks
 
@@ -53,7 +65,8 @@ This outline is a draft. Each step is a stub until the data research step is don
 | --- | --- |
 | `src/bowlmania/cli.py` | The command-line interface. |
 | `src/bowlmania/schema.py` | Pandera models for the canonical tables (draft). |
-| `src/bowlmania/storage.py` | Data root and path helpers. |
+| `src/bowlmania/storage.py` | Data root, path helpers, and file I/O. |
+| `src/bowlmania/tables.py` | Read and write canonical tables. |
 | `src/bowlmania/sources/` | Source adapters. |
 | `src/bowlmania/features/` | Feature builders. |
 | `src/bowlmania/models/` | Win-probability models. |

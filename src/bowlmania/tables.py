@@ -2,10 +2,12 @@
 
 Use these helpers for every canonical table in ``interim/``. Do not call
 ``to_parquet`` or ``read_parquet`` on a canonical table anywhere else.
+The bytes go through ``bowlmania.storage``, so the data root can be local or S3.
 """
 
 from __future__ import annotations
 
+import io
 from typing import TYPE_CHECKING
 
 import pandas as pd
@@ -13,10 +15,10 @@ import pandas as pd
 from bowlmania import schema, storage
 
 if TYPE_CHECKING:
-    from pathlib import Path
+    from upath import UPath
 
 
-def table_path(name: schema.TableName, season: int, source: str) -> Path:
+def table_path(name: schema.TableName, season: int, source: str) -> UPath:
     """Return the interim path of one canonical table from one source.
 
     Args:
@@ -31,7 +33,7 @@ def table_path(name: schema.TableName, season: int, source: str) -> Path:
     return storage.interim_dir(season) / f"{name}__{source}.parquet"
 
 
-def write_table(name: schema.TableName, table: pd.DataFrame, season: int, source: str) -> Path:
+def write_table(name: schema.TableName, table: pd.DataFrame, season: int, source: str) -> UPath:
     """Validate one canonical table, then write it.
 
     Args:
@@ -47,10 +49,9 @@ def write_table(name: schema.TableName, table: pd.DataFrame, season: int, source
         pandera.errors.SchemaErrors: If the table breaks the schema. The function writes no file.
     """
     valid = schema.validate(name, table)
-    path = table_path(name, season, source)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    valid.to_parquet(path, index=False)
-    return path
+    buffer = io.BytesIO()
+    valid.to_parquet(buffer, index=False)
+    return storage.write_file(table_path(name, season, source), buffer.getvalue())
 
 
 def read_table(name: schema.TableName, season: int, source: str) -> pd.DataFrame:
@@ -67,4 +68,5 @@ def read_table(name: schema.TableName, season: int, source: str) -> pd.DataFrame
     Raises:
         pandera.errors.SchemaErrors: If the file breaks the schema.
     """
-    return schema.validate(name, pd.read_parquet(table_path(name, season, source)))
+    data = storage.read_file(table_path(name, season, source))
+    return schema.validate(name, pd.read_parquet(io.BytesIO(data)))

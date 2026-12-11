@@ -11,9 +11,8 @@ from typing import TYPE_CHECKING, final
 from bowlmania import schema, tables
 
 if TYPE_CHECKING:
-    from pathlib import Path
-
     import pandas as pd
+    from upath import UPath
 
 
 class SourceAdapter(ABC):
@@ -29,14 +28,17 @@ class SourceAdapter(ABC):
 
     @abstractmethod
     def fetch(self, season: int) -> None:
-        """Download raw files for one season into ``storage.raw_dir(self.name, season)``."""
+        """Download raw files for one season into ``storage.raw_dir(self.name, season)``.
+
+        Write each file with ``storage.write_file``.
+        """
 
     @abstractmethod
     def to_canonical(self, season: int) -> dict[schema.TableName, pd.DataFrame]:
         """Read the raw files for one season and return the canonical tables."""
 
     @final
-    def ingest(self, season: int) -> list[Path]:
+    def ingest(self, season: int) -> list[UPath]:
         """Fetch, convert, validate, and write the canonical tables for one season.
 
         The method validates every table before it writes any table.

@@ -11,10 +11,16 @@ dependencies = [
     "pyarrow>=26.0.1",
     "pydantic>=2.14.4",
     "typer>=0.12",
+    "universal-pathlib>=0.3.11",
 ]
 
 [project.scripts]
 bowlmania = "bowlmania.cli:app"
+
+[project.optional-dependencies]
+s3 = [
+    "s3fs>=2026.9.0",
+]
 
 [dependency-groups]
 dev = [
@@ -60,6 +66,7 @@ select = [
     "RUF",  # ruff rules
     "S",    # flake8-bandit
     "SIM",  # flake8-simplify
+    "TID",  # flake8-tidy-imports: banned data I/O calls
     "T20",  # no print
     "TC",   # type-checking imports
     "UP",   # pyupgrade
@@ -69,7 +76,20 @@ select = [
 [tool.ruff.lint.pydocstyle]
 convention = "google"
 
+[tool.ruff.lint.flake8-tidy-imports.banned-api]
+"pandas.read_parquet".msg = "Read data only through bowlmania.tables or bowlmania.storage."
+"pandas.read_csv".msg = "Read data only through bowlmania.tables or bowlmania.storage."
+"pandas.read_json".msg = "Read data only through bowlmania.tables or bowlmania.storage."
+"pandas.read_excel".msg = "Read data only through bowlmania.tables or bowlmania.storage."
+"pandas.read_pickle".msg = "Read data only through bowlmania.tables or bowlmania.storage."
+"pandas.read_feather".msg = "Read data only through bowlmania.tables or bowlmania.storage."
+"pyarrow.parquet.read_table".msg = "Read data only through bowlmania.tables or bowlmania.storage."
+"pyarrow.parquet.write_table".msg = "Write data only through bowlmania.tables or bowlmania.storage."
+"shutil".msg = "Copy and move data only through bowlmania.storage."
+
 [tool.ruff.lint.per-file-ignores]
+"src/bowlmania/storage.py" = ["TID251"]
+"src/bowlmania/tables.py" = ["TID251"]
 "tests/**" = ["ARG", "D", "PLR2004", "S101"]
 
 [tool.pyright]
