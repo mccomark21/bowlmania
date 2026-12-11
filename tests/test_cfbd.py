@@ -15,7 +15,15 @@ from upath import UPath
 
 from bowlmania import schema, storage, tables
 from bowlmania.cli import app
-from bowlmania.sources.cfbd import CallBudgetError, CfbdAdapter, CfbdClient, CfbdError
+from bowlmania.sources.cfbd import (
+    DEFAULT_MIN_INTERVAL_SECONDS,
+    CallBudgetError,
+    CallSpacing,
+    CfbdAdapter,
+    CfbdClient,
+    CfbdError,
+    RateLimitError,
+)
 from bowlmania.sources.http import Response
 
 SEASON = 2024
@@ -139,8 +147,31 @@ class FakeTransport:
         return Response(status=self._status, body=body, headers=response_headers)
 
 
+class FakeClock:
+    """Give a fake time, and record each wait. A wait moves the time forward."""
+
+    def __init__(self) -> None:
+        self.now = 1000.0
+        self.waits: list[float] = []
+
+    def clock(self) -> float:
+        return self.now
+
+    def sleep(self, seconds: float) -> None:
+        self.waits.append(seconds)
+        self.now += seconds
+
+
+def _spacing(clock: FakeClock, min_interval: float = DEFAULT_MIN_INTERVAL_SECONDS) -> CallSpacing:
+    return CallSpacing(min_interval=min_interval, clock=clock.clock, sleep=clock.sleep)
+
+
 def _client(transport: FakeTransport, **limits: int) -> CfbdClient:
-    return CfbdClient("test-key", transport=transport, **limits)
+    return CfbdClient("test-key", transport=transport, spacing=_spacing(FakeClock()), **limits)
+
+
+def _timed_client(transport: FakeTransport, clock: FakeClock) -> CfbdClient:
+    return CfbdClient("test-key", transport=transport, spacing=_spacing(clock))
 
 
 def _adapter(transport: FakeTransport, *, refresh: bool = False, **limits: int) -> CfbdAdapter:
@@ -264,9 +295,9 @@ def test_missing_or_bad_remaining_header_refuses_the_next_call(value: str | None
 
 
 def test_error_status_counts_as_a_call_and_raises() -> None:
-    transport = FakeTransport(status=429)
+    transport = FakeTransport(status=500)
     client = _client(transport, max_calls=2)
-    with pytest.raises(CfbdError, match="status 429"):
+    with pytest.raises(CfbdError, match="status 500"):
         client.get("/games", {"year": SEASON})
     with pytest.raises(CallBudgetError):
         client.get("/games", {"year": SEASON})
@@ -292,6 +323,130 @@ def test_from_env_needs_the_key(monkeypatch: pytest.MonkeyPatch) -> None:
         CfbdClient.from_env()
     monkeypatch.setenv("CFBD_API_KEY", "env-key")
     assert isinstance(CfbdClient.from_env(), CfbdClient)
+
+
+# Call spacing
+
+
+class TimedTransport(FakeTransport):
+    """Record the fake time of each call, and give status 429 from the call at ``limit_at``."""
+
+    def __init__(
+        self, clock: FakeClock, limit_at: int | None = None, retry_after: str | None = None
+    ) -> None:
+        super().__init__()
+        self.times: list[float] = []
+        self._clock = clock
+        self._limit_at = limit_at
+        self._retry_after = retry_after
+
+    def __call__(self, url: str, headers: Mapping[str, str]) -> Response:
+        self.times.append(self._clock.now)
+        if self._limit_at is not None and len(self.times) - 1 >= self._limit_at:
+            self.all_urls.append(url)
+            extra = {} if self._retry_after is None else {"retry-after": self._retry_after}
+            return Response(status=429, body=b"", headers=extra)
+        return super().__call__(url, headers)
+
+
+def test_default_interval_is_two_seconds() -> None:
+    assert DEFAULT_MIN_INTERVAL_SECONDS == 2.0
+    assert CfbdClient("k").spacing.min_interval == DEFAULT_MIN_INTERVAL_SECONDS
+
+
+def test_first_call_has_no_wait() -> None:
+    clock = FakeClock()
+    transport = TimedTransport(clock)
+    _timed_client(transport, clock).get("/games", {"year": SEASON})
+    assert transport.times[0] == 1000.0
+    assert clock.waits == [DEFAULT_MIN_INTERVAL_SECONDS]
+
+
+def test_calls_start_at_least_the_interval_apart() -> None:
+    clock = FakeClock()
+    transport = TimedTransport(clock)
+    client = _timed_client(transport, clock)
+    for path in ("/games", "/lines", "/ratings/sp"):
+        client.get(path, {"year": SEASON})
+    gaps = [b - a for a, b in zip(transport.times, transport.times[1:], strict=False)]
+    assert gaps == [DEFAULT_MIN_INTERVAL_SECONDS] * 3
+
+
+def test_wait_counts_the_time_that_already_passed() -> None:
+    clock = FakeClock()
+    transport = TimedTransport(clock)
+    client = _timed_client(transport, clock)
+    client.get("/games", {"year": SEASON})
+    clock.now += 0.5
+    client.get("/lines", {"year": SEASON})
+    assert clock.waits == [2.0, 1.5]
+    clock.now += 5.0
+    client.get("/ratings/sp", {"year": SEASON})
+    assert clock.waits == [2.0, 1.5]
+
+
+def test_interval_is_a_setting() -> None:
+    clock = FakeClock()
+    transport = TimedTransport(clock)
+    client = CfbdClient("k", transport=transport, spacing=_spacing(clock, 0.25))
+    client.get("/games", {"year": SEASON})
+    assert clock.waits == [0.25]
+
+
+def test_negative_interval_fails() -> None:
+    with pytest.raises(ValueError, match="interval"):
+        CfbdClient("k", spacing=CallSpacing(min_interval=-1.0))
+
+
+def test_rate_limit_error_names_the_endpoint_calls_and_retry_after() -> None:
+    clock = FakeClock()
+    transport = TimedTransport(clock, limit_at=2, retry_after="600")
+    client = _timed_client(transport, clock)
+    client.get("/games", {"year": SEASON})
+    with pytest.raises(RateLimitError) as caught:
+        client.get("/ratings/fpi", {"year": 2007})
+    text = str(caught.value)
+    assert "status 429" in text
+    assert "endpoint /ratings/fpi" in text
+    assert "made 3 calls" in text
+    assert "Retry-After value is '600'" in text
+    assert len(transport.times) == 3
+
+
+def test_rate_limit_error_without_retry_after() -> None:
+    clock = FakeClock()
+    transport = TimedTransport(clock, limit_at=1)
+    with pytest.raises(RateLimitError) as caught:
+        _timed_client(transport, clock).get("/games", {"year": SEASON})
+    text = str(caught.value)
+    assert "endpoint /games" in text
+    assert "made 2 calls" in text
+    assert "no Retry-After header" in text
+
+
+def test_rate_limit_on_info_stops_with_the_same_error() -> None:
+    clock = FakeClock()
+    transport = TimedTransport(clock, limit_at=0)
+    with pytest.raises(RateLimitError, match="endpoint /info"):
+        _timed_client(transport, clock).get("/games", {"year": SEASON})
+    assert len(transport.times) == 1
+
+
+def test_rate_limit_keeps_the_saved_files_and_stops_the_cli(
+    data_root: UPath, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clock = FakeClock()
+    transport = TimedTransport(clock, limit_at=3, retry_after="30")
+    monkeypatch.setattr(CfbdClient, "from_env", lambda: _timed_client(transport, clock))
+    result = CliRunner().invoke(app, ["ingest", "--season", str(SEASON), "--download-only"])
+    assert result.exit_code == 1
+    assert "status 429" in result.output
+    assert "endpoint /ratings/sp" in result.output
+    assert "API calls used: 4," in result.output
+    assert len(transport.times) == 4
+    assert storage.file_exists(f"{RAW}/games_postseason.json")
+    assert storage.file_exists(f"{RAW}/lines_postseason.json")
+    assert not storage.file_exists(f"{RAW}/ratings_sp.json")
 
 
 # Cache
