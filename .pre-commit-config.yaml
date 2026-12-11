@@ -7,6 +7,13 @@ repos:
       - id: ruff-format
   - repo: local
     hooks:
+      - id: no-notebook-shell-magics
+        name: no shell magics in notebooks
+        # Fail on a source line that starts with "!", "%%bash", "%%sh", "%%cmd", "%%powershell",
+        # "%%writefile", "%save", or "%store".
+        language: pygrep
+        types: [jupyter]
+        entry: '(^|[\[,:])\s*"\s*(!|%%(bash|sh|cmd|powershell|writefile)\b|%(save|store)\b)|\\n\s*(!|%(save|store)\b)'
       - id: pyright
         name: pyright
         entry: uv run pyright

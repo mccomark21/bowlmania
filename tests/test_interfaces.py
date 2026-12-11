@@ -1,11 +1,10 @@
-from pathlib import Path
-
 import pandas as pd
 import pandera.errors
 import pytest
 from typer.testing import CliRunner
+from upath import UPath
 
-from bowlmania import schema, tables
+from bowlmania import schema, storage, tables
 from bowlmania.cli import app
 from bowlmania.models.base import WinProbabilityModel
 from bowlmania.models.spread_baseline import SpreadBaseline
@@ -38,39 +37,32 @@ class _FakeAdapter(SourceAdapter):
         return self._frames
 
 
-@pytest.fixture
-def data_root(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
-    monkeypatch.setenv("BOWLMANIA_DATA_ROOT", str(tmp_path))
-    return tmp_path
-
-
-def test_adapter_writes_a_good_table(data_root: Path) -> None:
+def test_adapter_writes_a_good_table(data_root: UPath) -> None:
     paths = _FakeAdapter(("results",), {"results": _results(7)}).ingest(2026)
-    assert [p.name for p in paths] == ["results__fake.parquet"]
+    assert paths == ["interim/2026/results__fake.parquet"]
     assert tables.read_table("results", 2026, "fake")["home_points"].tolist() == [7]
 
 
-def test_adapter_does_not_write_a_bad_table(data_root: Path) -> None:
+def test_adapter_does_not_write_a_bad_table(data_root: UPath) -> None:
     with pytest.raises(pandera.errors.SchemaErrors):
         _FakeAdapter(("results",), {"results": _results(-1)}).ingest(2026)
     assert not list(data_root.rglob("*.parquet"))
 
 
-def test_adapter_fails_when_a_declared_table_is_missing(data_root: Path) -> None:
+def test_adapter_fails_when_a_declared_table_is_missing(data_root: UPath) -> None:
     with pytest.raises(ValueError, match="Missing"):
         _FakeAdapter(("results", "games"), {"results": _results(7)}).ingest(2026)
     assert not list(data_root.rglob("*.parquet"))
 
 
-def test_adapter_fails_on_an_undeclared_table(data_root: Path) -> None:
+def test_adapter_fails_on_an_undeclared_table(data_root: UPath) -> None:
     with pytest.raises(ValueError, match="Not declared"):
         _FakeAdapter((), {"results": _results(7)}).ingest(2026)
 
 
-def test_read_table_validates(data_root: Path) -> None:
-    path = tables.table_path("results", 2026, "fake")
-    path.parent.mkdir(parents=True)
-    _results(-1).to_parquet(path, index=False)
+def test_read_table_validates(data_root: UPath) -> None:
+    key = tables.table_key("results", 2026, "fake")
+    storage.write_file(key, _results(-1).to_parquet(index=False))
     with pytest.raises(pandera.errors.SchemaErrors):
         tables.read_table("results", 2026, "fake")
 

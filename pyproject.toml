@@ -11,18 +11,26 @@ dependencies = [
     "pyarrow>=26.0.1",
     "pydantic>=2.14.4",
     "typer>=0.12",
+    "universal-pathlib>=0.3.11",
 ]
 
 [project.scripts]
 bowlmania = "bowlmania.cli:app"
 
+[project.optional-dependencies]
+s3 = [
+    "s3fs>=2026.9.0",
+]
+
 [dependency-groups]
 dev = [
+    "moto[server]>=5.2.7",
     "pandas-stubs>=2.2",
     "pre-commit>=4.0",
     "pyright>=1.1.390",
     "pytest>=8.3",
     "ruff>=0.8",
+    "s3fs>=2026.9.0",
 ]
 
 [build-system]
@@ -36,6 +44,9 @@ packages = ["src/bowlmania"]
 line-length = 100
 target-version = "py312"
 src = ["src", "tests"]
+# Lint notebooks with the same rules. Ruff also lints any scripts/ folder by default.
+# tests/test_data_io.py asks ruff for this file list, so both checks cover the same files.
+extend-include = ["*.ipynb"]
 
 [tool.ruff.lint]
 select = [
@@ -60,6 +71,7 @@ select = [
     "RUF",  # ruff rules
     "S",    # flake8-bandit
     "SIM",  # flake8-simplify
+    "TID",  # flake8-tidy-imports: banned data I/O calls
     "T20",  # no print
     "TC",   # type-checking imports
     "UP",   # pyupgrade
@@ -69,8 +81,70 @@ select = [
 [tool.ruff.lint.pydocstyle]
 convention = "google"
 
+[tool.ruff.lint.flake8-tidy-imports.banned-api]
+# Only storage.py and tables.py do data I/O. tests/test_data_io.py and tests/conftest.py
+# check the cases that this rule cannot see.
+"builtins".msg = "Do file I/O only in bowlmania.storage or bowlmania.tables."
+"bz2".msg = "Do file I/O only in bowlmania.storage or bowlmania.tables."
+"codecs".msg = "Do file I/O only in bowlmania.storage or bowlmania.tables."
+"fsspec".msg = "Do file I/O only in bowlmania.storage or bowlmania.tables."
+"gzip".msg = "Do file I/O only in bowlmania.storage or bowlmania.tables."
+"importlib".msg = "Do file I/O only in bowlmania.storage or bowlmania.tables."
+"io".msg = "Do file I/O only in bowlmania.storage or bowlmania.tables."
+"lzma".msg = "Do file I/O only in bowlmania.storage or bowlmania.tables."
+"os".msg = "Do file I/O only in bowlmania.storage or bowlmania.tables."
+"pandas.io".msg = "Do file I/O only in bowlmania.storage or bowlmania.tables."
+"pathlib".msg = "Do file I/O only in bowlmania.storage or bowlmania.tables."
+"pickle".msg = "Do file I/O only in bowlmania.storage or bowlmania.tables."
+"polars".msg = "Do file I/O only in bowlmania.storage or bowlmania.tables."
+"pyarrow".msg = "Do file I/O only in bowlmania.storage or bowlmania.tables."
+"s3fs".msg = "Do file I/O only in bowlmania.storage or bowlmania.tables."
+"shelve".msg = "Do file I/O only in bowlmania.storage or bowlmania.tables."
+"shutil".msg = "Do file I/O only in bowlmania.storage or bowlmania.tables."
+"sqlite3".msg = "Do file I/O only in bowlmania.storage or bowlmania.tables."
+"tarfile".msg = "Do file I/O only in bowlmania.storage or bowlmania.tables."
+"tempfile".msg = "Do file I/O only in bowlmania.storage or bowlmania.tables."
+"upath".msg = "Do file I/O only in bowlmania.storage or bowlmania.tables."
+"zipfile".msg = "Do file I/O only in bowlmania.storage or bowlmania.tables."
+"duckdb".msg = "Do file I/O only in bowlmania.storage or bowlmania.tables."
+"joblib".msg = "Do file I/O only in bowlmania.storage or bowlmania.tables."
+"matplotlib.pyplot.savefig".msg = "Do file I/O only in bowlmania.storage or bowlmania.tables."
+"pandas.HDFStore".msg = "Do file I/O only in bowlmania.storage or bowlmania.tables."
+"urllib.request.urlretrieve".msg = "Do file I/O only in bowlmania.storage or bowlmania.tables."
+"numpy.fromfile".msg = "Do file I/O only in bowlmania.storage or bowlmania.tables."
+"numpy.load".msg = "Do file I/O only in bowlmania.storage or bowlmania.tables."
+"numpy.loadtxt".msg = "Do file I/O only in bowlmania.storage or bowlmania.tables."
+"numpy.save".msg = "Do file I/O only in bowlmania.storage or bowlmania.tables."
+"numpy.savetxt".msg = "Do file I/O only in bowlmania.storage or bowlmania.tables."
+"numpy.savez".msg = "Do file I/O only in bowlmania.storage or bowlmania.tables."
+"numpy.savez_compressed".msg = "Do file I/O only in bowlmania.storage or bowlmania.tables."
+"numpy.genfromtxt".msg = "Do file I/O only in bowlmania.storage or bowlmania.tables."
+"numpy.memmap".msg = "Do file I/O only in bowlmania.storage or bowlmania.tables."
+"pandas.read_clipboard".msg = "Read data only through bowlmania.tables or bowlmania.storage."
+"pandas.read_csv".msg = "Read data only through bowlmania.tables or bowlmania.storage."
+"pandas.read_excel".msg = "Read data only through bowlmania.tables or bowlmania.storage."
+"pandas.read_feather".msg = "Read data only through bowlmania.tables or bowlmania.storage."
+"pandas.read_fwf".msg = "Read data only through bowlmania.tables or bowlmania.storage."
+"pandas.read_gbq".msg = "Read data only through bowlmania.tables or bowlmania.storage."
+"pandas.read_hdf".msg = "Read data only through bowlmania.tables or bowlmania.storage."
+"pandas.read_html".msg = "Read data only through bowlmania.tables or bowlmania.storage."
+"pandas.read_json".msg = "Read data only through bowlmania.tables or bowlmania.storage."
+"pandas.read_orc".msg = "Read data only through bowlmania.tables or bowlmania.storage."
+"pandas.read_parquet".msg = "Read data only through bowlmania.tables or bowlmania.storage."
+"pandas.read_pickle".msg = "Read data only through bowlmania.tables or bowlmania.storage."
+"pandas.read_sas".msg = "Read data only through bowlmania.tables or bowlmania.storage."
+"pandas.read_spss".msg = "Read data only through bowlmania.tables or bowlmania.storage."
+"pandas.read_sql".msg = "Read data only through bowlmania.tables or bowlmania.storage."
+"pandas.read_sql_query".msg = "Read data only through bowlmania.tables or bowlmania.storage."
+"pandas.read_sql_table".msg = "Read data only through bowlmania.tables or bowlmania.storage."
+"pandas.read_stata".msg = "Read data only through bowlmania.tables or bowlmania.storage."
+"pandas.read_table".msg = "Read data only through bowlmania.tables or bowlmania.storage."
+"pandas.read_xml".msg = "Read data only through bowlmania.tables or bowlmania.storage."
+
 [tool.ruff.lint.per-file-ignores]
-"tests/**" = ["ARG", "D", "PLR2004", "S101"]
+"src/bowlmania/storage.py" = ["TID251"]
+"src/bowlmania/tables.py" = ["TID251"]
+"tests/**" = ["ARG", "D", "PLR2004", "S101", "TID251"]
 
 [tool.pyright]
 include = ["src", "tests"]

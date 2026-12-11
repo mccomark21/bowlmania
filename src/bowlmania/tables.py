@@ -2,22 +2,20 @@
 
 Use these helpers for every canonical table in ``interim/``. Do not call
 ``to_parquet`` or ``read_parquet`` on a canonical table anywhere else.
+The bytes go through ``bowlmania.storage``, so the data root can be local or S3.
 """
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+import io
 
 import pandas as pd
 
 from bowlmania import schema, storage
 
-if TYPE_CHECKING:
-    from pathlib import Path
 
-
-def table_path(name: schema.TableName, season: int, source: str) -> Path:
-    """Return the interim path of one canonical table from one source.
+def table_key(name: schema.TableName, season: int, source: str) -> str:
+    """Return the interim key of one canonical table from one source.
 
     Args:
         name: The canonical table name.
@@ -25,13 +23,13 @@ def table_path(name: schema.TableName, season: int, source: str) -> Path:
         source: The source name.
 
     Returns:
-        The path ``<root>/interim/<season>/<name>__<source>.parquet``.
+        The key ``interim/<season>/<name>__<source>.parquet``.
     """
     storage.raw_dir(source, season)  # Checks the source name and the season.
-    return storage.interim_dir(season) / f"{name}__{source}.parquet"
+    return f"{storage.interim_dir(season)}/{name}__{source}.parquet"
 
 
-def write_table(name: schema.TableName, table: pd.DataFrame, season: int, source: str) -> Path:
+def write_table(name: schema.TableName, table: pd.DataFrame, season: int, source: str) -> str:
     """Validate one canonical table, then write it.
 
     Args:
@@ -41,16 +39,15 @@ def write_table(name: schema.TableName, table: pd.DataFrame, season: int, source
         source: The source name.
 
     Returns:
-        The path of the written file.
+        The key of the written file.
 
     Raises:
         pandera.errors.SchemaErrors: If the table breaks the schema. The function writes no file.
     """
     valid = schema.validate(name, table)
-    path = table_path(name, season, source)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    valid.to_parquet(path, index=False)
-    return path
+    buffer = io.BytesIO()
+    valid.to_parquet(buffer, index=False)
+    return storage.write_file(table_key(name, season, source), buffer.getvalue())
 
 
 def read_table(name: schema.TableName, season: int, source: str) -> pd.DataFrame:
@@ -67,4 +64,5 @@ def read_table(name: schema.TableName, season: int, source: str) -> pd.DataFrame
     Raises:
         pandera.errors.SchemaErrors: If the file breaks the schema.
     """
-    return schema.validate(name, pd.read_parquet(table_path(name, season, source)))
+    data = storage.read_file(table_key(name, season, source))
+    return schema.validate(name, pd.read_parquet(io.BytesIO(data)))
