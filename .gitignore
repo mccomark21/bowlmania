@@ -19,3 +19,6 @@ dist/
 
 # Agent worktrees
 .claude/worktrees/
+
+# Owner-only notes and code that stay out of the public repo
+local/
