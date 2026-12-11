@@ -18,7 +18,8 @@ from pathlib import Path
 
 DATA_ROOT_ENV = "BOWLMANIA_DATA_ROOT"
 DEFAULT_DATA_ROOT = Path("data")
-MIN_SEASON = 1900
+MIN_SEASON = 2000
+MAX_SEASON = 2100
 
 
 def data_root() -> Path:
@@ -32,8 +33,8 @@ def data_root() -> Path:
 
 
 def _check_season(season: int) -> None:
-    if season < MIN_SEASON:
-        msg = f"Season {season} is not valid. Use a four-digit year, such as 2026."
+    if not MIN_SEASON <= season <= MAX_SEASON:
+        msg = f"Season {season} is not valid. Use a year from {MIN_SEASON} to {MAX_SEASON}."
         raise ValueError(msg)
 
 
@@ -48,10 +49,10 @@ def raw_dir(source: str, season: int) -> Path:
         The path ``<root>/raw/<source>/<season>``.
 
     Raises:
-        ValueError: If the source name is empty or holds a path separator,
+        ValueError: If the source name is empty, ``.``, ``..``, or holds a path separator,
             or if the season is not valid.
     """
-    if not source or "/" in source or "\\" in source:
+    if source in {"", ".", ".."} or "/" in source or "\\" in source:
         msg = f"Source name {source!r} is not valid. Use one name with no path separator."
         raise ValueError(msg)
     _check_season(season)

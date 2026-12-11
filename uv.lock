@@ -34,6 +34,7 @@ dependencies = [
     { name = "pandas" },
     { name = "pandera", extra = ["pandas"] },
     { name = "pyarrow" },
+    { name = "pydantic" },
     { name = "typer" },
 ]
 
@@ -52,6 +53,7 @@ requires-dist = [
     { name = "pandas", specifier = ">=2.2" },
     { name = "pandera", extras = ["pandas"], specifier = ">=0.24" },
     { name = "pyarrow", specifier = ">=26.0.1" },
+    { name = "pydantic", specifier = ">=2.14.4" },
     { name = "typer", specifier = ">=0.12" },
 ]
 

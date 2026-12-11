@@ -22,12 +22,13 @@ def test_empty_env_var_uses_default(monkeypatch: pytest.MonkeyPatch) -> None:
     assert storage.data_root() == Path("data")
 
 
-@pytest.mark.parametrize("source", ["", "a/b", "a\\b"])
+@pytest.mark.parametrize("source", ["", ".", "..", "a/b", "a\\b"])
 def test_bad_source_name_fails(source: str) -> None:
     with pytest.raises(ValueError, match="not valid"):
         storage.raw_dir(source, 2026)
 
 
-def test_bad_season_fails() -> None:
+@pytest.mark.parametrize("season", [26, 1999, 2101])
+def test_bad_season_fails(season: int) -> None:
     with pytest.raises(ValueError, match="not valid"):
-        storage.interim_dir(26)
+        storage.interim_dir(season)

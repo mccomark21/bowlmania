@@ -6,9 +6,9 @@ The data sources are not chosen yet. This module holds only the interface.
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, final
 
-from bowlmania import schema, storage
+from bowlmania import schema, tables
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -20,8 +20,8 @@ class SourceAdapter(ABC):
     """Fetch data from one source and write canonical tables.
 
     A subclass sets ``name`` and the ``tables`` it supplies, and implements
-    ``fetch`` and ``to_canonical``. The ``ingest`` method validates each table
-    before it writes the table. An adapter must not write any other file.
+    ``fetch`` and ``to_canonical``. A subclass must not override ``ingest``.
+    ``ingest`` is the only path that writes, and it validates every table.
     """
 
     name: str
@@ -35,8 +35,11 @@ class SourceAdapter(ABC):
     def to_canonical(self, season: int) -> dict[schema.TableName, pd.DataFrame]:
         """Read the raw files for one season and return the canonical tables."""
 
+    @final
     def ingest(self, season: int) -> list[Path]:
         """Fetch, convert, validate, and write the canonical tables for one season.
+
+        The method validates every table before it writes any table.
 
         Args:
             season: The season year.
@@ -45,19 +48,18 @@ class SourceAdapter(ABC):
             The paths of the written tables.
 
         Raises:
-            ValueError: If the adapter returns a table that it does not declare in ``tables``.
+            ValueError: If the returned tables are not the same as the declared ``tables``.
+            pandera.errors.SchemaErrors: If a table breaks its schema.
         """
         self.fetch(season)
         frames = self.to_canonical(season)
-        out_dir = storage.interim_dir(season)
-        out_dir.mkdir(parents=True, exist_ok=True)
-        written: list[Path] = []
-        for table_name, frame in frames.items():
-            if table_name not in self.tables:
-                msg = f"Adapter {self.name!r} returned table {table_name!r}. Add it to tables."
-                raise ValueError(msg)
-            valid = schema.validate(table_name, frame)
-            path = out_dir / f"{table_name}__{self.name}.parquet"
-            valid.to_parquet(path, index=False)
-            written.append(path)
-        return written
+        missing = set(self.tables) - set(frames)
+        extra = set(frames) - set(self.tables)
+        if missing or extra:
+            msg = (
+                f"Adapter {self.name!r} returned the wrong tables. "
+                f"Missing: {sorted(missing)}. Not declared: {sorted(extra)}."
+            )
+            raise ValueError(msg)
+        valid = {name: schema.validate(name, frames[name]) for name in self.tables}
+        return [tables.write_table(name, valid[name], season, self.name) for name in self.tables]
