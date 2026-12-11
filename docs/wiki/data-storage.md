@@ -10,4 +10,4 @@ Open: bucket name, region, prefix layout, IAM scope, and the profile that agents
 
 - On 2026-12-11, the owner said: "lets skip past the S3 setup but lets set ourselves up so we can migrate data into s3 easily in the future".
 - Plan, proposed the same day: all reads and writes go through `bowlmania.storage`. The data root is a URL (`data/` today, `s3://...` later), and a lint rule bans direct file I/O outside that module. The local folder tree uses the same keys as the future S3 prefixes. Then the move to S3 is one `aws s3 sync` plus a change to `BOWLMANIA_DATA_ROOT`.
-- This work waits for the scaffold PR (#2) to merge, because `storage.py` comes from that PR.
+- This work waited for the scaffold PR (#2). PR #2 merged on 2026-12-11, and a subagent started the work on branch `feat/storage-portable` the same day.
