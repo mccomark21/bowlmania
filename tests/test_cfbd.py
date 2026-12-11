@@ -526,3 +526,78 @@ def test_cli_ingest_without_cache_or_key_fails_clearly(data_root: UPath) -> None
     result = CliRunner().invoke(app, ["ingest", "--season", str(SEASON)])
     assert result.exit_code == 1
     assert "CFBD_API_KEY" in result.output
+
+
+# Download only
+
+
+def test_cli_download_only_writes_raw_files_and_no_tables(
+    data_root: UPath, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    transport = FakeTransport()
+    monkeypatch.setattr(CfbdClient, "from_env", lambda: _client(transport))
+    result = CliRunner().invoke(
+        app, ["ingest", "--season", "2023", "--to", "2024", "--download-only"]
+    )
+    assert result.exit_code == 0, result.output
+    for year in (2023, 2024):
+        for name in PATH_TO_FILE.values():
+            assert storage.file_exists(f"raw/cfbd/{year}/{name}")
+        for name in CfbdAdapter.tables:
+            assert not storage.file_exists(tables.table_key(name, year, "cfbd"))
+    assert "Seasons downloaded: 2." in result.output
+    assert "API calls used: 13," in result.output
+
+
+def test_cli_download_only_with_cache_makes_no_call(
+    data_root: UPath, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _write_raw()
+
+    def no_client() -> CfbdClient:
+        raise AssertionError
+
+    monkeypatch.setattr(CfbdClient, "from_env", no_client)
+    result = CliRunner().invoke(app, ["ingest", "--season", str(SEASON), "--download-only"])
+    assert result.exit_code == 0, result.output
+    assert "Seasons downloaded: 1." in result.output
+    assert "API calls used: 0," in result.output
+
+
+def test_cli_download_only_refresh_calls_again(
+    data_root: UPath, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _write_raw()
+    transport = FakeTransport()
+    monkeypatch.setattr(CfbdClient, "from_env", lambda: _client(transport))
+    result = CliRunner().invoke(
+        app, ["ingest", "--season", str(SEASON), "--download-only", "--refresh"]
+    )
+    assert result.exit_code == 0, result.output
+    assert len(transport.urls) == 6
+    assert "API calls used: 7," in result.output
+
+
+def test_cli_download_only_keeps_the_cap(data_root: UPath, monkeypatch: pytest.MonkeyPatch) -> None:
+    transport = FakeTransport()
+    monkeypatch.setattr(CfbdClient, "from_env", lambda: _client(transport, max_calls=8))
+    result = CliRunner().invoke(
+        app, ["ingest", "--season", "2023", "--to", "2024", "--download-only"]
+    )
+    assert result.exit_code == 1
+    assert "Season 2024" in result.output
+    assert "cap is 8" in result.output
+    assert "API calls used: 8," in result.output
+    assert len(transport.all_urls) == 8
+
+
+def test_cli_download_only_keeps_the_floor(
+    data_root: UPath, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    transport = FakeTransport(remaining=["150", "99"])
+    monkeypatch.setattr(CfbdClient, "from_env", lambda: _client(transport, min_remaining=100))
+    result = CliRunner().invoke(app, ["ingest", "--season", str(SEASON), "--download-only"])
+    assert result.exit_code == 1
+    assert "floor is 100" in result.output
+    assert len(transport.urls) == 2
+    assert not storage.file_exists(f"{RAW}/ratings_sp.json")

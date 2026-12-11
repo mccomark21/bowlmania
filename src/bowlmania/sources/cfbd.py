@@ -322,6 +322,14 @@ class CfbdAdapter(SourceAdapter):
         self._client_factory = client_factory
         self._client: CfbdClient | None = None
 
+    @property
+    def calls(self) -> int:
+        """The number of API calls that this adapter's client made, ``/info`` included.
+
+        The value is 0 when the adapter made no client, because every file came from the cache.
+        """
+        return 0 if self._client is None else self._client.calls
+
     def _get_client(self) -> CfbdClient:
         if self._client is None:
             factory = self._client_factory or CfbdClient.from_env
