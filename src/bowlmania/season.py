@@ -1,23 +1,32 @@
-"""The typed schema for ``seasons/<year>/season.toml``."""
+"""The typed schema for ``seasons/<year>/season.toml``.
+
+A missing key means that the value is not set yet. Do not use ``0``, ``""``, or
+``<...>`` placeholder text as a stand-in. Write times as TOML datetimes with a UTC offset.
+"""
 
 from __future__ import annotations
 
 import tomllib
-from typing import TYPE_CHECKING, Annotated, Literal
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import AfterValidator, AwareDatetime, BaseModel, ConfigDict, Field, model_validator
 
+from bowlmania import storage
 from bowlmania.schema import MAX_SEASON, MIN_SEASON
-
-if TYPE_CHECKING:
-    from pathlib import Path
 
 
 class _Strict(BaseModel):
-    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
+    model_config = ConfigDict(extra="forbid", strict=True, frozen=True, str_strip_whitespace=True)
 
 
-_Text = Annotated[str, Field(min_length=1)]
+def _not_placeholder(value: str) -> str:
+    if value.startswith("<") and value.endswith(">"):
+        msg = f"Value {value!r} is placeholder text. Remove the key or set the real value."
+        raise ValueError(msg)
+    return value
+
+
+_Text = Annotated[str, Field(min_length=1), AfterValidator(_not_placeholder)]
 
 
 class PoolConfig(_Strict):
@@ -38,7 +47,7 @@ class LockConfig(_Strict):
     """The lock rule. A missing ``first_lock_utc`` means that ESPN has not posted it yet."""
 
     rule: Literal["all_at_first_kickoff", "per_game_at_kickoff"]
-    first_lock_utc: _Text | None = None
+    first_lock_utc: AwareDatetime | None = None
 
 
 class GameEntry(_Strict):
@@ -48,7 +57,7 @@ class GameEntry(_Strict):
     bowl_name: _Text | None = None
     home_team: _Text | None = None
     away_team: _Text | None = None
-    kickoff_utc: _Text | None = None
+    kickoff_utc: AwareDatetime | None = None
 
 
 class SeasonConfig(_Strict):
@@ -60,18 +69,47 @@ class SeasonConfig(_Strict):
     lock: LockConfig
     games: list[GameEntry] = Field(default_factory=list[GameEntry])
 
+    @model_validator(mode="after")
+    def _unique_game_ids(self) -> SeasonConfig:
+        ids = [game.game_id for game in self.games]
+        repeated = sorted({game_id for game_id in ids if ids.count(game_id) > 1})
+        if repeated:
+            msg = f"Each game_id must be unique. Repeated: {repeated}."
+            raise ValueError(msg)
+        return self
 
-def load_season(path: Path) -> SeasonConfig:
-    """Read and validate one ``season.toml`` file.
+
+def parse_season(text: str) -> SeasonConfig:
+    """Validate the text of one ``season.toml`` file.
 
     Args:
-        path: The path of the file.
+        text: The TOML text.
 
     Returns:
         The validated settings.
 
     Raises:
+        tomllib.TOMLDecodeError: If the text is not valid TOML.
+        pydantic.ValidationError: If the text breaks the schema.
+    """
+    return SeasonConfig.model_validate(tomllib.loads(text))
+
+
+def load_season(season: int) -> SeasonConfig:
+    """Read and validate ``seasons/<season>/season.toml``.
+
+    Args:
+        season: The season year.
+
+    Returns:
+        The validated settings.
+
+    Raises:
+        ValueError: If the season is not valid, or if the file holds another season.
         pydantic.ValidationError: If the file breaks the schema.
     """
-    with path.open("rb") as handle:
-        return SeasonConfig.model_validate(tomllib.load(handle))
+    config = parse_season(storage.read_season_config(season))
+    if config.season != season:
+        msg = f"The file for season {season} holds season {config.season}."
+        raise ValueError(msg)
+    return config

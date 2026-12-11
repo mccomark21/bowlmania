@@ -39,7 +39,7 @@ class _FakeAdapter(SourceAdapter):
 
 def test_adapter_writes_a_good_table(data_root: UPath) -> None:
     paths = _FakeAdapter(("results",), {"results": _results(7)}).ingest(2026)
-    assert [p.name for p in paths] == ["results__fake.parquet"]
+    assert paths == ["interim/2026/results__fake.parquet"]
     assert tables.read_table("results", 2026, "fake")["home_points"].tolist() == [7]
 
 
@@ -61,8 +61,8 @@ def test_adapter_fails_on_an_undeclared_table(data_root: UPath) -> None:
 
 
 def test_read_table_validates(data_root: UPath) -> None:
-    path = tables.table_path("results", 2026, "fake")
-    storage.write_file(path, _results(-1).to_parquet(index=False))
+    key = tables.table_key("results", 2026, "fake")
+    storage.write_file(key, _results(-1).to_parquet(index=False))
     with pytest.raises(pandera.errors.SchemaErrors):
         tables.read_table("results", 2026, "fake")
 

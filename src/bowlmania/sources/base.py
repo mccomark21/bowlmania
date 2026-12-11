@@ -12,7 +12,6 @@ from bowlmania import schema, tables
 
 if TYPE_CHECKING:
     import pandas as pd
-    from upath import UPath
 
 
 class SourceAdapter(ABC):
@@ -38,7 +37,7 @@ class SourceAdapter(ABC):
         """Read the raw files for one season and return the canonical tables."""
 
     @final
-    def ingest(self, season: int) -> list[UPath]:
+    def ingest(self, season: int) -> list[str]:
         """Fetch, convert, validate, and write the canonical tables for one season.
 
         The method validates every table before it writes any table.
@@ -47,7 +46,7 @@ class SourceAdapter(ABC):
             season: The season year.
 
         Returns:
-            The paths of the written tables.
+            The keys of the written tables.
 
         Raises:
             ValueError: If the returned tables are not the same as the declared ``tables``.
