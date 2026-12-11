@@ -15,3 +15,19 @@ Lesson: a green CI run did not prove that the guardrails worked. The reviewer fo
 Process from 2026-12-11: each feature PR gets an independent review agent before the merge. The reviewer gets the spec pointers, not the builder's conclusions.
 
 Related: [guardrails](guardrails.md).
+
+## 2026-12-11: four rounds on the storage PR
+
+PR #4 (`mccomark21/bowlmania@7ab9594`) needed four review rounds. Each round found another way past the rule "only storage may touch data files":
+
+1. Round 1: the check matched method names, and a rename got past it. The helpers took any path.
+2. Round 2: `DataFrame.to_*` with a path, `pd.io`, `importlib`, and parquet I/O in native code got past the runtime hook.
+3. Round 3: the AST test skipped `scripts/`. `joblib.dump` and `plt.savefig` got past.
+4. Round 4: a narrow check of the round-3 fixes only. Clean.
+
+Lessons:
+
+- A deny-list of I/O functions cannot be complete. Ban whole modules, and block the capability (no path objects outside storage) instead of spellings.
+- Make each check read its scope from one source of truth. The AST test reads its file list from ruff.
+- Set the blocker bar before the review. On 2026-12-11 the bar became: a hole that ordinary, non-malicious code hits by accident, or a check that does not run in CI. Contrived evasion is a nit. Without a bar, each round finds a more exotic hole and the review does not end.
+- After a round of fixes, run a narrow review of those fixes, not a new open search.
