@@ -160,6 +160,37 @@ def read_file(key: str) -> bytes:
     return _resolve(key).read_bytes()
 
 
+def file_exists(key: str) -> bool:
+    """Return whether one data file exists under the data root.
+
+    Args:
+        key: The key of the file, relative to the data root.
+
+    Returns:
+        True if the file exists.
+
+    Raises:
+        ValueError: If the key is not valid.
+    """
+    return _resolve(key).is_file()
+
+
+def read_env(name: str) -> str | None:
+    """Return the value of one environment variable, such as an API key.
+
+    ``os`` is banned outside this module, so every other module reads the environment here.
+
+    Args:
+        name: The name of the variable.
+
+    Returns:
+        The value with spaces removed from the two ends, or None when the variable is not set
+        or is empty.
+    """
+    value = os.environ.get(name, "").strip()
+    return value or None
+
+
 def read_season_config(season: int) -> str:
     """Read ``seasons/<season>/season.toml`` from the repo. This file is config, not data.
 
