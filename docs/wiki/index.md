@@ -9,6 +9,10 @@ This wiki is a dated record of decisions, findings and lessons. It does not desc
 - [Data source decisions](data-source-decisions.md): backtest years, opt-outs and pick shares, decided on 2026-12-11.
 - [Data storage](data-storage.md): S3 chosen, then postponed on 2026-12-11. Storage made ready for S3 in PR #4 (`7ab9594`).
 
+## Sources
+
+- [CFBD API](cfbd-api.md): tier, call budget, endpoints and data gaps, found in a probe on 2026-12-11.
+
 ## Domain
 
 - [ESPN Bowl Mania rules](espn-bowl-mania-rules.md): what we know about scoring, locks and playoff games, and what is not confirmed.
