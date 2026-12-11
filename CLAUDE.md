@@ -26,7 +26,7 @@ Run these checks before you commit. All of them must pass.
 ```sh
 uv run ruff check
 uv run ruff format --check
-uv run pyright
+uv run python -m pyright
 uv run pytest
 uv run pre-commit run --all-files
 ```
