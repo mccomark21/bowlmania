@@ -15,4 +15,5 @@ This wiki is a dated record of decisions, findings and lessons. It does not desc
 ## People and process
 
 - [Owner preferences](owner-preferences.md): how the owner wants work done.
+- [Review lessons](review-lessons.md): what reviews found, and how to brief reviewers.
 - [Open questions](open-questions.md): questions that block or shape later work.
