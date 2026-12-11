@@ -1,0 +1,30 @@
+# Settings for the 2026 season (bowl games in December 2026 and January 2027).
+# TEMPLATE: Fill in the values after ESPN posts the bowl list.
+
+season = 2026
+
+[pool]
+# The number of entries in the pool, this entry included.
+size = 0
+# The optimizer to use: "expected_points" or "pool_win".
+optimizer = "expected_points"
+
+[scoring]
+# The confidence points go from min_points to the number of games.
+min_points = 1
+# Set to true if the pool scores a tiebreaker on the championship game.
+tiebreaker = false
+
+[lock]
+# The lock rule: "all_at_first_kickoff" or "per_game_at_kickoff".
+rule = "all_at_first_kickoff"
+# Set when ESPN posts the lock time. Use ISO 8601 with a UTC offset.
+first_lock_utc = ""
+
+# One [[games]] entry for each bowl game. Copy this block for each game.
+[[games]]
+game_id = ""
+bowl_name = ""
+home_team = ""
+away_team = ""
+kickoff_utc = ""
