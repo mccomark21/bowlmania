@@ -45,6 +45,7 @@ line-length = 100
 target-version = "py312"
 src = ["src", "tests"]
 # Lint notebooks with the same rules. Ruff also lints any scripts/ folder by default.
+# tests/test_data_io.py asks ruff for this file list, so both checks cover the same files.
 extend-include = ["*.ipynb"]
 
 [tool.ruff.lint]
@@ -105,6 +106,11 @@ convention = "google"
 "tempfile".msg = "Do file I/O only in bowlmania.storage or bowlmania.tables."
 "upath".msg = "Do file I/O only in bowlmania.storage or bowlmania.tables."
 "zipfile".msg = "Do file I/O only in bowlmania.storage or bowlmania.tables."
+"duckdb".msg = "Do file I/O only in bowlmania.storage or bowlmania.tables."
+"joblib".msg = "Do file I/O only in bowlmania.storage or bowlmania.tables."
+"matplotlib.pyplot.savefig".msg = "Do file I/O only in bowlmania.storage or bowlmania.tables."
+"pandas.HDFStore".msg = "Do file I/O only in bowlmania.storage or bowlmania.tables."
+"urllib.request.urlretrieve".msg = "Do file I/O only in bowlmania.storage or bowlmania.tables."
 "numpy.fromfile".msg = "Do file I/O only in bowlmania.storage or bowlmania.tables."
 "numpy.load".msg = "Do file I/O only in bowlmania.storage or bowlmania.tables."
 "numpy.loadtxt".msg = "Do file I/O only in bowlmania.storage or bowlmania.tables."

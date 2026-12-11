@@ -127,7 +127,8 @@ def _guard(name: str, original: Callable[..., Any], path_index: int) -> Callable
     def wrapper(*args: Any, **kwargs: Any) -> Any:
         target = args[path_index] if len(args) > path_index else None
         target = next((kwargs[k] for k in _PATH_KEYWORDS if kwargs.get(k) is not None), target)
-        if target is not None and not _called_from_storage():
+        is_path = isinstance(target, str | os.PathLike)
+        if is_path and not _called_from_storage():
             msg = f"Call {name} with a path only in bowlmania.storage or bowlmania.tables."
             raise DataIOError(msg)
         return original(*args, **kwargs)

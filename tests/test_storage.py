@@ -1,3 +1,4 @@
+import io
 import os
 import sqlite3
 from pathlib import Path
@@ -127,3 +128,11 @@ def test_runtime_check_blocks_parquet_write_and_read(tmp_path: Path) -> None:
 def test_runtime_check_blocks_sqlite3(tmp_path: Path) -> None:
     with pytest.raises(DataIOError):
         sqlite3.connect(tmp_path / "x.db")
+
+
+def test_runtime_check_allows_buffers() -> None:
+    frame = pd.DataFrame({"a": [1]})
+    buffer = io.StringIO()
+    frame.to_csv(buffer, index=False)
+    pd.testing.assert_frame_equal(pd.read_csv(io.StringIO(buffer.getvalue())), frame)
+    assert pd.read_parquet(io.BytesIO(frame.to_parquet())).equals(frame)

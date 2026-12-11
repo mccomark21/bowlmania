@@ -1,15 +1,17 @@
-"""Find data I/O in ``src/`` and ``notebooks/`` that ruff rule TID251 cannot see.
+"""Find data I/O that ruff rule TID251 cannot see, in each non-test file that ruff lints.
 
 TID251 bans modules and functions. It cannot see a method call on a DataFrame,
 a dynamic import, or a dynamic attribute. This test fails on:
 
-- a ``DataFrame.to_<format>`` call with a positional argument or a path keyword,
+- a ``DataFrame.to_<format>`` or ``savefig`` call with a positional argument or a path keyword,
 - any ``__import__(...)`` call,
 - any ``getattr`` call whose attribute name is not a constant.
 """
 
 import ast
 import json
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -34,18 +36,26 @@ WRITERS = frozenset(
         "to_stata",
         "to_string",
         "to_xml",
+        "savefig",
     }
 )
-PATH_KEYWORDS = frozenset({"path", "path_or_buf", "buf", "excel_writer", "con"})
+PATH_KEYWORDS = frozenset({"path", "path_or_buf", "buf", "excel_writer", "con", "fname"})
 
 
 def _files() -> list[Path]:
+    """Return the files that ruff lints, except tests. Ruff is the one source of truth."""
+    result = subprocess.run(
+        [sys.executable, "-m", "ruff", "check", "--show-files"],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    files = [Path(line.strip()) for line in result.stdout.splitlines() if line.strip()]
     return sorted(
-        [
-            *REPO_ROOT.joinpath("src").rglob("*.py"),
-            *REPO_ROOT.joinpath("notebooks").rglob("*.py"),
-            *REPO_ROOT.joinpath("notebooks").rglob("*.ipynb"),
-        ]
+        path
+        for path in files
+        if path.suffix in {".py", ".ipynb"} and path.relative_to(REPO_ROOT).parts[0] != "tests"
     )
 
 
@@ -86,6 +96,10 @@ def find_io(code: str) -> list[str]:
     return found
 
 
+def test_scan_covers_src() -> None:
+    assert REPO_ROOT / "src" / "bowlmania" / "storage.py" in _files()
+
+
 @pytest.mark.parametrize("path", _files(), ids=lambda p: p.name)
 def test_no_hidden_data_io(path: Path) -> None:
     key = path.relative_to(REPO_ROOT).as_posix()
@@ -107,6 +121,8 @@ def test_no_hidden_data_io(path: Path) -> None:
         '__import__("pandas")',
         'getattr(pd, "read_" + "parquet")',
         "getattr(pd, name)",
+        'plt.savefig("data/fig.png")',
+        'figure.savefig(fname="data/fig.png")',
     ],
 )
 def test_checker_finds_hidden_io(code: str) -> None:
