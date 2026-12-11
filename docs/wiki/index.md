@@ -6,7 +6,7 @@ This wiki is a dated record of decisions, findings and lessons. It does not desc
 
 - [Project setup](project-setup.md): stack, layout, objectives and scope that the owner chose on 2026-12-11.
 - [Guardrails](guardrails.md): lint, types, schema checks, CI and agent rules that the owner chose on 2026-12-11.
-- [Data storage](data-storage.md): the owner chose AWS S3 on 2026-12-11. The setup is open.
+- [Data storage](data-storage.md): the owner chose AWS S3 on 2026-12-11, then postponed the setup the same day. Code must stay ready to move.
 
 ## Domain
 
