@@ -9,6 +9,9 @@ The free CFBD key allows 1,000 calls a month. The client guards that budget:
 - Each client instance makes at most ``max_calls`` calls, ``/info`` included.
   One CLI run uses one client, also for a range of seasons.
 - A data response with no valid ``X-CallLimit-Remaining`` header stops all later calls.
+- The client waits at least ``min_interval`` seconds between the starts of two calls,
+  because CFBD has a burst limit that it does not state.
+- A 429 response stops the run with ``RateLimitError``. The client does not retry.
 
 The adapter reads a raw file from storage when it exists, and calls the API only when
 the file does not exist or when ``refresh`` is set.
@@ -17,6 +20,7 @@ the file does not exist or when ``refresh`` is set.
 from __future__ import annotations
 
 import json
+import time
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, cast
 from urllib.parse import urlencode
@@ -35,6 +39,10 @@ BASE_URL = "https://api.collegefootballdata.com"
 REMAINING_HEADER = "x-calllimit-remaining"
 DEFAULT_MIN_REMAINING = 100
 DEFAULT_MAX_CALLS = 200
+# On 2026-12-11, about 40 calls with no pause got HTTP 429. The burst limit is not known.
+DEFAULT_MIN_INTERVAL_SECONDS = 2.0
+TOO_MANY_REQUESTS = 429
+RETRY_AFTER_HEADER = "retry-after"
 FBS = "fbs"
 
 
@@ -44,6 +52,26 @@ class CfbdError(RuntimeError):
 
 class CallBudgetError(CfbdError):
     """The client refused a call to protect the monthly call budget. It made no call."""
+
+
+@dataclass(frozen=True)
+class CallSpacing:
+    """The least time between the starts of two calls, and the functions that measure it.
+
+    Attributes:
+        min_interval: The least time in seconds between the starts of two calls.
+            The first call has no wait.
+        clock: The function that gives the time in seconds. Tests give a fake one.
+        sleep: The function that waits a number of seconds. Tests give a fake one.
+    """
+
+    min_interval: float = DEFAULT_MIN_INTERVAL_SECONDS
+    clock: Callable[[], float] = time.monotonic
+    sleep: Callable[[float], None] = time.sleep
+
+
+class RateLimitError(CfbdError):
+    """CFBD returned status 429 (too many requests). The client does not retry."""
 
 
 class CfbdClient:
@@ -56,6 +84,7 @@ class CfbdClient:
         transport: http.Transport = http.get,
         min_remaining: int = DEFAULT_MIN_REMAINING,
         max_calls: int = DEFAULT_MAX_CALLS,
+        spacing: CallSpacing | None = None,
     ) -> None:
         """Make a client.
 
@@ -65,9 +94,11 @@ class CfbdClient:
             min_remaining: The floor. The client refuses a call when the last remaining
                 call count, from ``/info`` or ``X-CallLimit-Remaining``, is below this number.
             max_calls: The most calls that this client makes, ``/info`` included.
+            spacing: The least time between two calls. The default is
+                ``DEFAULT_MIN_INTERVAL_SECONDS`` with the real clock.
 
         Raises:
-            ValueError: If the key is empty, or if a limit is negative.
+            ValueError: If the key is empty, or if a limit or the interval is negative.
         """
         if not api_key.strip():
             msg = "The CFBD API key is empty."
@@ -75,10 +106,16 @@ class CfbdClient:
         if min_remaining < 0 or max_calls < 0:
             msg = "The call floor and the call cap must be 0 or more."
             raise ValueError(msg)
+        spacing = spacing or CallSpacing()
+        if spacing.min_interval < 0:
+            msg = "The minimum interval between calls must be 0 or more seconds."
+            raise ValueError(msg)
         self._api_key = api_key
         self._transport = transport
         self.min_remaining = min_remaining
         self.max_calls = max_calls
+        self.spacing = spacing
+        self._last_start: float | None = None
         self.calls = 0
         self.remaining: int | None = None
         self._header_missing = False
@@ -142,19 +179,47 @@ class CfbdClient:
 
         Raises:
             CallBudgetError: If the call breaks the floor or the cap. The client makes no call.
+            RateLimitError: If the status is 429. The client does not retry.
             CfbdError: If the status is not 200.
         """
         url = f"{BASE_URL}{path}?{urlencode(params)}"
         if self._info_state == "unchecked":
             self._read_info()
         self._check_budget(url)
-        self.calls += 1
-        response = self._transport(url, self._headers())
+        response = self._send(path, url)
         self._read_remaining(response.headers)
         if response.status != 200:  # noqa: PLR2004 -- 200 is the HTTP OK status.
             msg = f"CFBD returned status {response.status} for {url}."
             raise CfbdError(msg)
         return response.body
+
+    def _send(self, path: str, url: str) -> http.Response:
+        """Wait for the minimum interval, then send one request and count it.
+
+        Raises:
+            RateLimitError: If the status is 429.
+        """
+        if self._last_start is not None:
+            wait = self.spacing.min_interval - (self.spacing.clock() - self._last_start)
+            if wait > 0:
+                self.spacing.sleep(wait)
+        self._last_start = self.spacing.clock()
+        self.calls += 1
+        response = self._transport(url, self._headers())
+        if response.status == TOO_MANY_REQUESTS:
+            retry_after = response.headers.get(RETRY_AFTER_HEADER, "").strip()
+            advice = (
+                f"The Retry-After value is {retry_after!r}."
+                if retry_after
+                else "The response had no Retry-After header."
+            )
+            msg = (
+                f"CFBD returned status 429 (too many requests) for the endpoint {path} "
+                f"({url}). This run made {self.calls} calls, /info included. {advice} "
+                "The client did not retry. Wait, then run again."
+            )
+            raise RateLimitError(msg)
+        return response
 
     def _headers(self) -> dict[str, str]:
         return {"Authorization": f"Bearer {self._api_key}", "Accept": "application/json"}
@@ -165,12 +230,14 @@ class CfbdClient:
         The call counts against the cap. One probe on 2026-12-11 saw that ``/info`` did not
         count against the CFBD budget, but the client does not depend on that.
         If the call fails or gives no valid value, the client makes no later call.
+
+        Raises:
+            RateLimitError: If the status is 429.
         """
         url = f"{BASE_URL}/info"
         self._check_cap(url)
         self._info_state = "failed"
-        self.calls += 1
-        response = self._transport(url, self._headers())
+        response = self._send("/info", url)
         if response.status != 200:  # noqa: PLR2004 -- 200 is the HTTP OK status.
             return
         try:
