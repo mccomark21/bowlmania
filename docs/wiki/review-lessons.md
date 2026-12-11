@@ -31,3 +31,18 @@ Lessons:
 - Make each check read its scope from one source of truth. The AST test reads its file list from ruff.
 - Set the blocker bar before the review. On 2026-12-11 the bar became: a hole that ordinary, non-malicious code hits by accident, or a check that does not run in CI. Contrived evasion is a nit. Without a bar, each round finds a more exotic hole and the review does not end.
 - After a round of fixes, run a narrow review of those fixes, not a new open search.
+
+## 2026-12-11: CFBD source and the live backfill
+
+PR #12 (`mccomark21/bowlmania@bbeea88`) needed two review rounds.
+
+1. Round 1 found a blocker. The floor check skipped the first call of each CLI run. The 200-call cap never applied, because each run made a new client. The fix calls `/info` before the first data call. It also adds `ingest --season A --to B`, which uses one client for all seasons.
+2. Round 2: a narrow check of the round-1 fixes only. Clean.
+
+The live backfill then found two failure modes: the HTTP 429 burst limit and a read timeout. See [CFBD API](cfbd-api.md#backfill-run-2026-12-11). PR #16 (`mccomark21/bowlmania@b1b9580`) added call spacing and a stop on 429.
+
+Lessons:
+
+- Probe reviews found real holes in the call budget that CI could not find.
+- No test with fake transports could show the 429 limit or the read timeout. Only live runs showed them.
+- Plan a small live smoke run before a big live run.
