@@ -6,7 +6,7 @@ This wiki is a dated record of decisions, findings and lessons. It does not desc
 
 - [Project setup](project-setup.md): stack, layout, objectives and scope that the owner chose on 2026-12-11.
 - [Guardrails](guardrails.md): lint, types, schema checks, CI and agent rules that the owner chose on 2026-12-11.
-- [Data storage](data-storage.md): the owner chose AWS S3 on 2026-12-11, then postponed the setup the same day. Code must stay ready to move.
+- [Data storage](data-storage.md): S3 chosen, then postponed on 2026-12-11. Storage made ready for S3 in PR #4 (`7ab9594`).
 
 ## Domain
 
@@ -15,5 +15,5 @@ This wiki is a dated record of decisions, findings and lessons. It does not desc
 ## People and process
 
 - [Owner preferences](owner-preferences.md): how the owner wants work done.
-- [Review lessons](review-lessons.md): what reviews found, and how to brief reviewers.
+- [Review lessons](review-lessons.md): what reviews found, how to brief reviewers, and the blocker bar.
 - [Open questions](open-questions.md): questions that block or shape later work.
