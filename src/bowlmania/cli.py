@@ -41,6 +41,15 @@ ToOption = Annotated[
     ),
 ]
 
+DownloadOnlyOption = Annotated[
+    bool,
+    typer.Option(
+        "--download-only",
+        help="Download the raw files for each season and stop. Do not convert, validate "
+        "or write tables. A file that exists makes no call unless you also give --refresh.",
+    ),
+]
+
 _MAX_FAILURES_SHOWN = 5
 
 
@@ -56,15 +65,38 @@ def _schema_message(season: int, error: pandera.errors.SchemaErrors) -> str:
     return "\n".join([header, *lines])
 
 
+def _download(adapter: CfbdAdapter, years: range) -> None:
+    """Fetch the raw files for each season, then print the season count and the call count."""
+    for year in years:
+        try:
+            adapter.fetch(year)
+        except CfbdError as error:
+            typer.echo(f"Season {year}: {error}", err=True)
+            typer.echo(f"API calls used: {adapter.calls}, /info included.", err=True)
+            raise typer.Exit(code=1) from error
+    typer.echo(
+        f"Seasons downloaded: {len(years)}. API calls used: {adapter.calls}, /info included."
+    )
+
+
 @app.command()
-def ingest(season: SeasonOption, refresh: RefreshOption = False, to: ToOption = None) -> None:
+def ingest(
+    season: SeasonOption,
+    refresh: RefreshOption = False,
+    to: ToOption = None,
+    download_only: DownloadOnlyOption = False,
+) -> None:
     """Fetch each source and write canonical tables, for one season or a range."""
     last = season if to is None else to
     if last < season:
         typer.echo(f"--to {last} is before --season {season}.", err=True)
         raise typer.Exit(code=1)
     adapter = CfbdAdapter(refresh=refresh)
-    for year in range(season, last + 1):
+    years = range(season, last + 1)
+    if download_only:
+        _download(adapter, years)
+        return
+    for year in years:
         try:
             keys = adapter.ingest(year)
         except CfbdError as error:
