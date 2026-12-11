@@ -42,7 +42,7 @@ such as `AWS_PROFILE`.
 ```sh
 uv run ruff check
 uv run ruff format --check
-uv run pyright
+uv run python -m pyright
 uv run pytest
 ```
 
@@ -60,6 +60,10 @@ This outline is a draft. Each step is a stub until the data research step is don
 6. Run `uv run bowlmania optimize --season <year>`.
 7. Enter the picks in ESPN before the lock time.
 8. After the last game, ingest the results and record the score.
+
+If Windows Application Control blocks `bowlmania.exe` in `.venv`, run the module instead.
+For example, use `uv run python -m bowlmania.cli ingest --season <year>`.
+The checks run Pyright as `python -m pyright` for the same reason.
 
 ## Layout
 

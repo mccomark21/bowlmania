@@ -23,7 +23,7 @@ jobs:
       - name: Check format
         run: uv run ruff format --check
       - name: Type check
-        run: uv run pyright
+        run: uv run python -m pyright
       - name: Test
         run: uv run pytest
       - name: Run pre-commit hooks

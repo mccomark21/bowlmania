@@ -39,7 +39,7 @@ A reviewer can check each rule below. A PR that breaks a rule does not merge.
 
 ## Code
 
-1. `uv run ruff check`, `uv run ruff format --check`, `uv run pyright`, and
+1. `uv run ruff check`, `uv run ruff format --check`, `uv run python -m pyright`, and
    `uv run pytest` pass.
 2. Pyright runs in strict mode.
 3. Each public module, class, and function has a docstring.
