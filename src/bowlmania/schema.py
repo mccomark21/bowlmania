@@ -57,6 +57,7 @@ class Games(pa.DataFrameModel):
     home_team: Series[str] = _id_field()
     away_team: Series[str] = _id_field()
     neutral_site: Series[bool]
+    playoff: Series[bool]
 
     Config = _CanonicalConfig
 
@@ -73,12 +74,18 @@ class Games(pa.DataFrameModel):
 
 
 class Lines(pa.DataFrameModel):
-    """Betting lines for each game. The spread is from the home team view."""
+    """Betting lines for each game. The spread is from the home team view.
+
+    ``spread_home`` and ``total`` are the last values that the provider gave.
+    ``spread_home_open`` and ``total_open`` are the opening values.
+    """
 
     game_id: Series[str] = _id_field()
     provider: Series[str] = _id_field()
     spread_home: Series[float] = pa.Field(nullable=True)
+    spread_home_open: Series[float] = pa.Field(nullable=True)
     total: Series[float] = pa.Field(nullable=True, ge=0)
+    total_open: Series[float] = pa.Field(nullable=True, ge=0)
     moneyline_home: Series[float] = pa.Field(nullable=True)
     moneyline_away: Series[float] = pa.Field(nullable=True)
 
@@ -90,12 +97,18 @@ class Lines(pa.DataFrameModel):
         unique = ["game_id", "provider"]  # noqa: RUF012 -- pandera reads a list here.
 
 
+RATING_SNAPSHOTS = ("pre_bowl", "end_of_season")
+"""``pre_bowl``: the value before the first bowl game. ``end_of_season``: the value may
+include bowl results."""
+
+
 class Ratings(pa.DataFrameModel):
     """Team ratings from one rating system in one season."""
 
     season: Series[int] = _season_field()
     team: Series[str] = _id_field()
     system: Series[str] = _id_field()
+    snapshot: Series[str] = pa.Field(isin=list(RATING_SNAPSHOTS))
     rating: Series[float]
 
     class Config(_CanonicalConfig):

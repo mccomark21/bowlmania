@@ -1,10 +1,12 @@
-"""Command-line interface. Each command is a stub until the data research step."""
+"""Command-line interface. ``ingest`` works. The other commands are stubs."""
 
 from __future__ import annotations
 
 from typing import Annotated
 
 import typer
+
+from bowlmania.sources.cfbd import CfbdAdapter, CfbdError
 
 app = typer.Typer(help="Bowl Mania win probabilities and confidence picks.", no_args_is_help=True)
 
@@ -16,10 +18,27 @@ def _not_ready(command: str, season: int) -> None:
     raise typer.Exit(code=1)
 
 
+RefreshOption = Annotated[
+    bool,
+    typer.Option(
+        "--refresh",
+        help="Call the API again for each raw file, also when the file exists. "
+        "Use it for the current season.",
+    ),
+]
+
+
 @app.command()
-def ingest(season: SeasonOption) -> None:
+def ingest(season: SeasonOption, refresh: RefreshOption = False) -> None:
     """Fetch each source and write canonical tables."""
-    _not_ready("ingest", season)
+    adapter = CfbdAdapter(refresh=refresh)
+    try:
+        keys = adapter.ingest(season)
+    except CfbdError as error:
+        typer.echo(str(error), err=True)
+        raise typer.Exit(code=1) from error
+    for key in keys:
+        typer.echo(key)
 
 
 @app.command()

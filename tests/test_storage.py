@@ -136,3 +136,24 @@ def test_runtime_check_allows_buffers() -> None:
     frame.to_csv(buffer, index=False)
     pd.testing.assert_frame_equal(pd.read_csv(io.StringIO(buffer.getvalue())), frame)
     assert pd.read_parquet(io.BytesIO(frame.to_parquet())).equals(frame)
+
+
+def test_file_exists(data_root: UPath) -> None:
+    assert not storage.file_exists("raw/cfbd/2024/games.json")
+    storage.write_file("raw/cfbd/2024/games.json", b"[]")
+    assert storage.file_exists("raw/cfbd/2024/games.json")
+    assert not storage.file_exists("raw/cfbd/2024")
+
+
+def test_file_exists_rejects_a_bad_key(data_root: UPath) -> None:
+    with pytest.raises(ValueError, match="not valid"):
+        storage.file_exists("../outside.json")
+
+
+def test_read_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("BOWLMANIA_TEST_VALUE", raising=False)
+    assert storage.read_env("BOWLMANIA_TEST_VALUE") is None
+    monkeypatch.setenv("BOWLMANIA_TEST_VALUE", "   ")
+    assert storage.read_env("BOWLMANIA_TEST_VALUE") is None
+    monkeypatch.setenv("BOWLMANIA_TEST_VALUE", " value ")
+    assert storage.read_env("BOWLMANIA_TEST_VALUE") == "value"

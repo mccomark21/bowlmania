@@ -7,17 +7,22 @@ These checks fail a test when it does:
 - The same hook fails every ``sqlite3.connect``.
 - Patched pandas ``read_*`` functions and ``DataFrame.to_*`` methods fail when they get
   a path. Pyarrow opens these paths in native code, so the audit hook cannot see them.
+
+Tests must not use the network. The audit hook fails a ``socket.connect`` and a
+``socket.getaddrinfo`` to any host that is not a loopback host. The moto S3 server in
+``test_s3.py`` runs on 127.0.0.1, so it still works.
 """
 
 import functools
 import inspect
+import ipaddress
 import os
 import re
 import sys
 import uuid
 from collections.abc import Callable, Iterator
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 from urllib.parse import unquote, urlparse
 
 import pandas as pd
@@ -67,6 +72,38 @@ class DataIOError(RuntimeError):
     """Code outside storage.py and tables.py opened a file under the data root."""
 
 
+class NetworkBlockedError(RuntimeError):
+    """A test tried to open a network connection to a host that is not a loopback host."""
+
+
+def _is_loopback(host: object) -> bool:
+    if host is None or host in {"", "localhost"}:
+        return True
+    if isinstance(host, bytes):
+        host = host.decode("ascii", "replace")
+    if not isinstance(host, str):
+        return False
+    try:
+        return ipaddress.ip_address(host.split("%", 1)[0]).is_loopback
+    except ValueError:
+        return False
+
+
+def _check_network(event: str, args: tuple[object, ...]) -> None:
+    if event == "socket.getaddrinfo" and args:
+        host = args[0]
+    elif event == "socket.connect" and len(args) > 1:
+        address = args[1]
+        if not isinstance(address, tuple):
+            return  # A Unix socket path is local.
+        host = cast("tuple[object, ...]", address)[0]
+    else:
+        return
+    if not _is_loopback(host):
+        msg = f"Tests must not use the network. Blocked {event} to {host!r}."
+        raise NetworkBlockedError(msg)
+
+
 def _local_root() -> str | None:
     value = os.environ.get(storage.DATA_ROOT_ENV, "").strip() or storage.DEFAULT_DATA_ROOT
     # Do not build a UPath here. The hook runs inside imports, and UPath can import modules.
@@ -93,6 +130,7 @@ _hook_state = {"busy": False}
 
 
 def _audit(event: str, args: tuple[object, ...]) -> None:
+    _check_network(event, args)
     if event == "sqlite3.connect" and not _called_from_storage():
         msg = "Connect to a database only through bowlmania.storage or bowlmania.tables."
         raise DataIOError(msg)
@@ -168,3 +206,9 @@ def data_root(
     yield root
     if request.param == "memory" and root.exists():
         root.rmdir(recursive=True)
+
+
+@pytest.fixture(autouse=True)
+def no_api_keys(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Remove each API key from the environment, so that no test can use a real key."""
+    monkeypatch.delenv("CFBD_API_KEY", raising=False)

@@ -21,6 +21,7 @@ def _good_tables() -> dict[schema.TableName, pd.DataFrame]:
                 "home_team": ["Team A"],
                 "away_team": ["Team B"],
                 "neutral_site": [True],
+                "playoff": [False],
             }
         ),
         "lines": pd.DataFrame(
@@ -28,13 +29,21 @@ def _good_tables() -> dict[schema.TableName, pd.DataFrame]:
                 "game_id": ["g1"],
                 "provider": ["book"],
                 "spread_home": [-3.5],
+                "spread_home_open": [-3.0],
                 "total": [51.5],
+                "total_open": [50.5],
                 "moneyline_home": [-160.0],
                 "moneyline_away": [140.0],
             }
         ),
         "ratings": pd.DataFrame(
-            {"season": [2026], "team": ["Team A"], "system": ["sys"], "rating": [12.3]}
+            {
+                "season": [2026],
+                "team": ["Team A"],
+                "system": ["sys"],
+                "snapshot": ["pre_bowl"],
+                "rating": [12.3],
+            }
         ),
         "results": pd.DataFrame({"game_id": ["g1"], "home_points": [24], "away_points": [17]}),
         "pick_shares": pd.DataFrame(
@@ -177,3 +186,40 @@ def test_bad_results_row_fails() -> None:
     row["optimizer"] = ["guess"]
     with pytest.raises(pandera.errors.SchemaError):
         schema.BacktestResults.validate(row)
+
+
+def test_unknown_rating_snapshot_fails() -> None:
+    table = _good_tables()["ratings"]
+    table["snapshot"] = ["week_5"]
+    _fails("ratings", table)
+
+
+def test_null_rating_snapshot_fails() -> None:
+    table = _good_tables()["ratings"]
+    table["snapshot"] = [None]
+    _fails("ratings", table)
+
+
+def test_string_in_playoff_column_fails_with_no_lossy_cast() -> None:
+    table = _good_tables()["games"]
+    table["playoff"] = ["False"]
+    _fails("games", table)
+
+
+def test_negative_opening_total_fails() -> None:
+    table = _good_tables()["lines"]
+    table["total_open"] = [-1.0]
+    _fails("lines", table)
+
+
+def test_string_in_opening_spread_fails() -> None:
+    table = _good_tables()["lines"]
+    table["spread_home_open"] = ["-3"]
+    _fails("lines", table)
+
+
+def test_null_opening_line_passes() -> None:
+    table = _good_tables()["lines"]
+    table["spread_home_open"] = [float("nan")]
+    table["total_open"] = [float("nan")]
+    schema.validate("lines", table)

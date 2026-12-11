@@ -67,7 +67,7 @@ def test_read_table_validates(data_root: UPath) -> None:
         tables.read_table("results", 2026, "fake")
 
 
-@pytest.mark.parametrize("command", ["ingest", "predict", "optimize", "backtest"])
+@pytest.mark.parametrize("command", ["predict", "optimize", "backtest"])
 def test_cli_stub_exits_with_error(command: str) -> None:
     result = CliRunner().invoke(app, [command, "--season", "2026"])
     assert result.exit_code == 1

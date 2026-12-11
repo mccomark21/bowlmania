@@ -1,0 +1,403 @@
+"""Test the CFBD client budget guard, the raw-file cache, and the adapter.
+
+Every fixture here is hand-made. No test uses a real CFBD response or a real key.
+"""
+
+import json
+from collections.abc import Mapping
+from typing import Any
+
+import pandas as pd
+import pandera.errors
+import pytest
+from typer.testing import CliRunner
+from upath import UPath
+
+from bowlmania import schema, storage, tables
+from bowlmania.cli import app
+from bowlmania.sources.cfbd import CallBudgetError, CfbdAdapter, CfbdClient, CfbdError
+from bowlmania.sources.http import Response
+
+SEASON = 2024
+RAW = f"raw/cfbd/{SEASON}"
+
+
+def _game(game_id: int, home: str, away: str, **changes: Any) -> dict[str, Any]:
+    row: dict[str, Any] = {
+        "id": game_id,
+        "season": SEASON,
+        "startDate": "2024-12-28T20:00:00.000Z",
+        "completed": True,
+        "neutralSite": True,
+        "homeTeam": home,
+        "homeClassification": "fbs",
+        "homePoints": 31,
+        "awayTeam": away,
+        "awayClassification": "fbs",
+        "awayPoints": 24,
+        "notes": f"{home} Bowl",
+        "playoff": None,
+    }
+    row.update(changes)
+    return row
+
+
+GAMES = [
+    _game(1, "Alpha", "Bravo"),
+    _game(2, "Charlie", "Delta", playoff={"round": "quarterfinal"}),
+    _game(3, "Echo", "Foxtrot", completed=False, homePoints=None, awayPoints=None),
+    _game(4, "Golf", "Small School", awayClassification="fcs"),
+    _game(5, "Tiny", "Small School", homeClassification="fcs", awayClassification="fcs"),
+]
+LINES = [
+    {
+        "id": 1,
+        "lines": [
+            {
+                "provider": "Book A",
+                "spread": -3.5,
+                "spreadOpen": -3,
+                "overUnder": 51.5,
+                "overUnderOpen": None,
+                "homeMoneyline": -160,
+                "awayMoneyline": 140,
+            },
+            {
+                "provider": "Book B",
+                "spread": -4,
+                "spreadOpen": None,
+                "overUnder": 52,
+                "overUnderOpen": 50,
+                "homeMoneyline": None,
+                "awayMoneyline": None,
+            },
+        ],
+    },
+    {"id": 4, "lines": [{"provider": "Book A", "spread": -20, "overUnder": 60}]},
+]
+RATINGS: dict[str, list[dict[str, Any]]] = {
+    "ratings_sp.json": [
+        {"team": "Alpha", "rating": 10.5},
+        {"team": "nationalAverages", "rating": 0.5},
+    ],
+    "ratings_fpi.json": [{"team": "Alpha", "fpi": 8.25}],
+    "ratings_srs.json": [
+        {"team": "Alpha", "conference": None, "rating": 7.0},
+        {"team": "Alpha", "conference": "Big", "rating": 7.0},
+    ],
+    "ratings_elo_regular.json": [{"team": "Alpha", "elo": 1800}],
+}
+FILES: dict[str, list[dict[str, Any]]] = {
+    "games_postseason.json": GAMES,
+    "lines_postseason.json": LINES,
+    **RATINGS,
+}
+PATH_TO_FILE = {
+    "/games": "games_postseason.json",
+    "/lines": "lines_postseason.json",
+    "/ratings/sp": "ratings_sp.json",
+    "/ratings/fpi": "ratings_fpi.json",
+    "/ratings/srs": "ratings_srs.json",
+    "/ratings/elo": "ratings_elo_regular.json",
+}
+
+
+class FakeTransport:
+    """Answer each request from FILES, and record each URL."""
+
+    def __init__(
+        self,
+        remaining: list[str | None] | None = None,
+        files: Mapping[str, list[dict[str, Any]]] = FILES,
+        status: int = 200,
+    ) -> None:
+        self.urls: list[str] = []
+        self.headers: list[Mapping[str, str]] = []
+        self._remaining = remaining or []
+        self._files = files
+        self._status = status
+
+    def __call__(self, url: str, headers: Mapping[str, str]) -> Response:
+        self.urls.append(url)
+        self.headers.append(headers)
+        path = url.removeprefix("https://api.collegefootballdata.com").split("?")[0]
+        index = len(self.urls) - 1
+        value = self._remaining[index] if index < len(self._remaining) else "900"
+        response_headers = {} if value is None else {"x-calllimit-remaining": value}
+        body = json.dumps(self._files.get(PATH_TO_FILE[path], [])).encode()
+        return Response(status=self._status, body=body, headers=response_headers)
+
+
+def _client(transport: FakeTransport, **limits: int) -> CfbdClient:
+    return CfbdClient("test-key", transport=transport, **limits)
+
+
+def _adapter(transport: FakeTransport, *, refresh: bool = False, **limits: int) -> CfbdAdapter:
+    client = _client(transport, **limits)
+    return CfbdAdapter(refresh=refresh, client_factory=lambda: client)
+
+
+def _write_raw(files: Mapping[str, list[dict[str, Any]]] = FILES) -> None:
+    for name, rows in files.items():
+        storage.write_file(f"{RAW}/{name}", json.dumps(rows).encode())
+
+
+# Budget guard
+
+
+def test_client_sends_the_key_as_a_bearer_token() -> None:
+    transport = FakeTransport()
+    _client(transport).get("/games", {"year": SEASON})
+    assert transport.headers[0]["Authorization"] == "Bearer test-key"
+    assert transport.urls == ["https://api.collegefootballdata.com/games?year=2024"]
+
+
+def test_floor_refuses_the_next_call_and_makes_no_call() -> None:
+    transport = FakeTransport(remaining=["99"])
+    client = _client(transport, min_remaining=100)
+    client.get("/games", {"year": SEASON})
+    with pytest.raises(CallBudgetError, match="99 calls left"):
+        client.get("/lines", {"year": SEASON})
+    assert len(transport.urls) == 1
+
+
+def test_floor_allows_a_call_at_the_floor() -> None:
+    transport = FakeTransport(remaining=["100", "100"])
+    client = _client(transport, min_remaining=100)
+    client.get("/games", {"year": SEASON})
+    client.get("/lines", {"year": SEASON})
+    assert len(transport.urls) == 2
+
+
+def test_cap_refuses_the_call_after_the_cap_and_makes_no_call() -> None:
+    transport = FakeTransport()
+    client = _client(transport, max_calls=2)
+    client.get("/games", {"year": SEASON})
+    client.get("/lines", {"year": SEASON})
+    with pytest.raises(CallBudgetError, match="cap is 2"):
+        client.get("/ratings/sp", {"year": SEASON})
+    assert len(transport.urls) == 2
+
+
+def test_cap_of_zero_makes_no_call() -> None:
+    transport = FakeTransport()
+    with pytest.raises(CallBudgetError):
+        _client(transport, max_calls=0).get("/games", {"year": SEASON})
+    assert transport.urls == []
+
+
+@pytest.mark.parametrize("value", [None, "", "many", "-5"])
+def test_missing_or_bad_remaining_header_refuses_the_next_call(value: str | None) -> None:
+    transport = FakeTransport(remaining=[value])
+    client = _client(transport)
+    client.get("/games", {"year": SEASON})
+    with pytest.raises(CallBudgetError, match="not known"):
+        client.get("/lines", {"year": SEASON})
+    assert len(transport.urls) == 1
+
+
+def test_error_status_counts_as_a_call_and_raises() -> None:
+    transport = FakeTransport(status=429)
+    client = _client(transport, max_calls=1)
+    with pytest.raises(CfbdError, match="status 429"):
+        client.get("/games", {"year": SEASON})
+    with pytest.raises(CallBudgetError):
+        client.get("/games", {"year": SEASON})
+    assert len(transport.urls) == 1
+
+
+@pytest.mark.parametrize(("floor", "cap"), [(-1, 10), (10, -1)])
+def test_negative_limits_fail(floor: int, cap: int) -> None:
+    with pytest.raises(ValueError, match="0 or more"):
+        CfbdClient("k", min_remaining=floor, max_calls=cap)
+
+
+def test_empty_key_fails() -> None:
+    with pytest.raises(ValueError, match="empty"):
+        CfbdClient("  ")
+
+
+def test_from_env_needs_the_key(monkeypatch: pytest.MonkeyPatch) -> None:
+    with pytest.raises(CfbdError, match="CFBD_API_KEY"):
+        CfbdClient.from_env()
+    monkeypatch.setenv("CFBD_API_KEY", "  ")
+    with pytest.raises(CfbdError, match="CFBD_API_KEY"):
+        CfbdClient.from_env()
+    monkeypatch.setenv("CFBD_API_KEY", "env-key")
+    assert isinstance(CfbdClient.from_env(), CfbdClient)
+
+
+# Cache
+
+
+def test_fetch_writes_each_raw_file(data_root: UPath) -> None:
+    transport = FakeTransport()
+    _adapter(transport).fetch(SEASON)
+    assert len(transport.urls) == 6
+    assert "seasonType=postseason" in transport.urls[0]
+    assert "seasonType=regular" in transport.urls[-1]
+    for name, rows in FILES.items():
+        assert json.loads(storage.read_file(f"{RAW}/{name}")) == rows
+
+
+def test_cache_hit_makes_no_call(data_root: UPath) -> None:
+    _write_raw()
+
+    def no_client() -> CfbdClient:
+        raise AssertionError("The adapter made a client on a cache hit.")
+
+    CfbdAdapter(client_factory=no_client).fetch(SEASON)
+
+
+def test_second_fetch_makes_no_call(data_root: UPath) -> None:
+    transport = FakeTransport()
+    adapter = _adapter(transport)
+    adapter.fetch(SEASON)
+    adapter.fetch(SEASON)
+    assert len(transport.urls) == 6
+
+
+def test_fetch_calls_only_for_missing_files(data_root: UPath) -> None:
+    _write_raw({"games_postseason.json": GAMES})
+    transport = FakeTransport()
+    _adapter(transport).fetch(SEASON)
+    assert len(transport.urls) == 5
+    assert not any("/games?" in url for url in transport.urls)
+
+
+def test_refresh_calls_again_and_replaces_the_file(data_root: UPath) -> None:
+    _write_raw({**FILES, "games_postseason.json": []})
+    transport = FakeTransport()
+    _adapter(transport, refresh=True).fetch(SEASON)
+    assert len(transport.urls) == 6
+    assert json.loads(storage.read_file(f"{RAW}/games_postseason.json")) == GAMES
+
+
+def test_bad_response_is_not_cached(data_root: UPath) -> None:
+    transport = FakeTransport(files={**FILES, "games_postseason.json": {"error": "x"}})  # pyright: ignore[reportArgumentType] -- The test sends a bad body on purpose.
+    with pytest.raises(CfbdError, match="not a JSON list"):
+        _adapter(transport).fetch(SEASON)
+    assert not storage.file_exists(f"{RAW}/games_postseason.json")
+
+
+def test_budget_error_stops_the_fetch(data_root: UPath) -> None:
+    transport = FakeTransport()
+    with pytest.raises(CallBudgetError):
+        _adapter(transport, max_calls=2).fetch(SEASON)
+    assert len(transport.urls) == 2
+
+
+# Canonical tables
+
+
+def _canonical(
+    files: Mapping[str, list[dict[str, Any]]] = FILES,
+) -> dict[schema.TableName, pd.DataFrame]:
+    _write_raw(files)
+    return CfbdAdapter(client_factory=CfbdClient.from_env).to_canonical(SEASON)
+
+
+def test_games_keep_only_fbs_games(data_root: UPath) -> None:
+    games = _canonical()["games"]
+    assert list(games["game_id"]) == ["1", "2", "3"]
+    assert list(games["bowl_name"]) == ["Alpha Bowl", "Charlie Bowl", "Echo Bowl"]
+    assert list(games["playoff"]) == [False, True, False]
+    assert str(games["kickoff_utc"].dtype) == "datetime64[ns, UTC]"
+
+
+def test_results_keep_only_completed_fbs_games(data_root: UPath) -> None:
+    results = _canonical()["results"]
+    assert list(results["game_id"]) == ["1", "2"]
+    assert list(results["home_points"]) == [31, 31]
+
+
+def test_lines_have_one_row_for_each_fbs_game_and_provider(data_root: UPath) -> None:
+    lines = _canonical()["lines"]
+    assert list(zip(lines["game_id"], lines["provider"], strict=True)) == [
+        ("1", "Book A"),
+        ("1", "Book B"),
+    ]
+    assert lines["spread_home_open"].iloc[0] == -3.0
+    assert pd.isna(lines["total_open"].iloc[0])
+    assert lines["total_open"].iloc[1] == 50.0
+
+
+def test_ratings_have_a_snapshot_for_each_system(data_root: UPath) -> None:
+    ratings = _canonical()["ratings"]
+    snapshots = dict(zip(ratings["system"], ratings["snapshot"], strict=True))
+    assert snapshots == {
+        "sp": "end_of_season",
+        "fpi": "end_of_season",
+        "srs": "end_of_season",
+        "elo": "pre_bowl",
+    }
+    assert "nationalAverages" not in set(ratings["team"])
+    assert ratings["rating"].dtype == "float64"
+
+
+def test_ingest_writes_valid_tables(data_root: UPath) -> None:
+    _write_raw()
+    keys = CfbdAdapter(client_factory=CfbdClient.from_env).ingest(SEASON)
+    assert len(keys) == 4
+    assert len(tables.read_table("ratings", SEASON, "cfbd")) == 4
+
+
+def test_empty_season_gives_empty_valid_tables(data_root: UPath) -> None:
+    _write_raw({name: [] for name in FILES})
+    keys = CfbdAdapter(client_factory=CfbdClient.from_env).ingest(SEASON)
+    for name in ("games", "lines", "ratings", "results"):
+        assert tables.read_table(name, SEASON, "cfbd").empty
+    assert len(keys) == 4
+
+
+def test_season_with_no_lines_or_fpi(data_root: UPath) -> None:
+    files = {**FILES, "lines_postseason.json": [], "ratings_fpi.json": []}
+    _write_raw(files)
+    CfbdAdapter(client_factory=CfbdClient.from_env).ingest(SEASON)
+    assert tables.read_table("lines", SEASON, "cfbd").empty
+    assert "fpi" not in set(tables.read_table("ratings", SEASON, "cfbd")["system"])
+
+
+def test_null_bowl_name_fails_the_schema(data_root: UPath) -> None:
+    _write_raw({**FILES, "games_postseason.json": [_game(1, "Alpha", "Bravo", notes=None)]})
+    with pytest.raises(pandera.errors.SchemaErrors):
+        CfbdAdapter(client_factory=CfbdClient.from_env).ingest(SEASON)
+
+
+def test_conflicting_ratings_fail_the_schema(data_root: UPath) -> None:
+    srs = [{"team": "Alpha", "rating": 7.0}, {"team": "Alpha", "rating": 8.0}]
+    _write_raw({**FILES, "ratings_srs.json": srs})
+    with pytest.raises(pandera.errors.SchemaErrors):
+        CfbdAdapter(client_factory=CfbdClient.from_env).ingest(SEASON)
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [("homePoints", "31"), ("homePoints", 31.5), ("neutralSite", "true"), ("id", None)],
+)
+def test_wrong_raw_type_fails(data_root: UPath, field: str, value: object) -> None:
+    _write_raw({**FILES, "games_postseason.json": [_game(1, "Alpha", "Bravo", **{field: value})]})
+    with pytest.raises(CfbdError, match=field):
+        _canonical({})
+
+
+def test_string_spread_fails(data_root: UPath) -> None:
+    lines = [{"id": 1, "lines": [{"provider": "Book A", "spread": "-3.5"}]}]
+    with pytest.raises(CfbdError, match="spread"):
+        _canonical({**FILES, "lines_postseason.json": lines})
+
+
+# CLI
+
+
+def test_cli_ingest_reads_the_cache_with_no_key(data_root: UPath) -> None:
+    _write_raw()
+    result = CliRunner().invoke(app, ["ingest", "--season", str(SEASON)])
+    assert result.exit_code == 0, result.output
+    assert "interim/2024/games__cfbd.parquet" in result.output
+
+
+def test_cli_ingest_without_cache_or_key_fails_clearly(data_root: UPath) -> None:
+    result = CliRunner().invoke(app, ["ingest", "--season", str(SEASON)])
+    assert result.exit_code == 1
+    assert "CFBD_API_KEY" in result.output
