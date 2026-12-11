@@ -1,0 +1,21 @@
+# Data lives outside git. Only data/README.md is tracked.
+data/*
+!data/README.md
+
+# Secrets
+.env
+
+# Python and tool caches
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.ipynb_checkpoints/
+build/
+dist/
+*.egg-info/
+
+# Agent worktrees
+.claude/worktrees/
