@@ -1,3 +1,5 @@
+<p align="center"><img src="docs/assets/bowlmania-band.gif" alt="An ASCII marching band marches onto a football field and forms the word BOWLMANIA."></p>
+
 # bowlmania
 
 An applied data science project for ESPN Bowl Mania confidence picks. It runs once a year.
