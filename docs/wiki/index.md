@@ -6,6 +6,7 @@ This wiki is a dated record of decisions, findings and lessons. It does not desc
 
 - [Project setup](project-setup.md): stack, layout, objectives and scope that the owner chose on 2026-12-11.
 - [Guardrails](guardrails.md): lint, types, schema checks, CI and agent rules that the owner chose on 2026-12-11.
+- [Data source decisions](data-source-decisions.md): backtest years, opt-outs and pick shares, decided on 2026-12-11.
 - [Data storage](data-storage.md): S3 chosen, then postponed on 2026-12-11. Storage made ready for S3 in PR #4 (`7ab9594`).
 
 ## Domain
