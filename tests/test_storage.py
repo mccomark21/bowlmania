@@ -1,8 +1,10 @@
 import os
+import sqlite3
 from pathlib import Path
 
 import pandas as pd
 import pytest
+from pandas.io.parsers import read_csv as inner_read_csv
 from upath import UPath
 
 from bowlmania import storage, tables
@@ -53,6 +55,9 @@ def test_bad_season_fails(season: int) -> None:
         "raw//x",
         "raw/x/",
         "raw\\x",
+        "raw/x.",
+        "raw/x ",
+        "raw/espn./x",
     ],
 )
 def test_bad_key_fails(data_root: UPath, key: str) -> None:
@@ -102,3 +107,23 @@ def test_audit_hook_allows_open_outside_the_data_root(
 ) -> None:
     monkeypatch.setenv(storage.DATA_ROOT_ENV, str(tmp_path / "data"))
     (tmp_path / "x.txt").write_text("x", encoding="utf-8")
+
+
+def test_runtime_check_blocks_parquet_write_and_read(tmp_path: Path) -> None:
+    frame = pd.DataFrame({"a": [1]})
+    path = tmp_path / "x.parquet"
+    with pytest.raises(DataIOError):
+        frame.to_parquet(path)
+    with pytest.raises(DataIOError):
+        frame.to_csv(path_or_buf=str(path))
+    assert not path.exists()
+    path.write_bytes(frame.to_parquet())
+    with pytest.raises(DataIOError):
+        pd.read_parquet(path)
+    with pytest.raises(DataIOError):
+        inner_read_csv(str(path))
+
+
+def test_runtime_check_blocks_sqlite3(tmp_path: Path) -> None:
+    with pytest.raises(DataIOError):
+        sqlite3.connect(tmp_path / "x.db")

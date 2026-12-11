@@ -1,12 +1,14 @@
 """The typed schema for ``seasons/<year>/season.toml``.
 
 A missing key means that the value is not set yet. Do not use ``0``, ``""``, or
-``<...>`` placeholder text as a stand-in. Write times as TOML datetimes with a UTC offset.
+``<...>`` placeholder text as a stand-in. Write times as TOML datetimes in UTC.
 """
 
 from __future__ import annotations
 
+import re
 import tomllib
+from datetime import datetime, timedelta
 from typing import Annotated, Literal
 
 from pydantic import AfterValidator, AwareDatetime, BaseModel, ConfigDict, Field, model_validator
@@ -19,14 +21,25 @@ class _Strict(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, frozen=True, str_strip_whitespace=True)
 
 
+_PLACEHOLDER = re.compile(r"<[^<>]*>")
+
+
 def _not_placeholder(value: str) -> str:
-    if value.startswith("<") and value.endswith(">"):
+    if _PLACEHOLDER.search(value):
         msg = f"Value {value!r} is placeholder text. Remove the key or set the real value."
         raise ValueError(msg)
     return value
 
 
+def _zero_offset(value: datetime) -> datetime:
+    if value.utcoffset() != timedelta(0):
+        msg = f"Time {value.isoformat()} must have a zero UTC offset, such as 'Z' or '+00:00'."
+        raise ValueError(msg)
+    return value
+
+
 _Text = Annotated[str, Field(min_length=1), AfterValidator(_not_placeholder)]
+_UtcTime = Annotated[AwareDatetime, AfterValidator(_zero_offset)]
 
 
 class PoolConfig(_Strict):
@@ -47,7 +60,7 @@ class LockConfig(_Strict):
     """The lock rule. A missing ``first_lock_utc`` means that ESPN has not posted it yet."""
 
     rule: Literal["all_at_first_kickoff", "per_game_at_kickoff"]
-    first_lock_utc: AwareDatetime | None = None
+    first_lock_utc: _UtcTime | None = None
 
 
 class GameEntry(_Strict):
@@ -57,7 +70,7 @@ class GameEntry(_Strict):
     bowl_name: _Text | None = None
     home_team: _Text | None = None
     away_team: _Text | None = None
-    kickoff_utc: AwareDatetime | None = None
+    kickoff_utc: _UtcTime | None = None
 
 
 class SeasonConfig(_Strict):

@@ -31,6 +31,7 @@ MAX_SEASON = 2100
 _LOCAL_PROTOCOLS = frozenset({"", "file", "local"})
 _PROTOCOL = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*:")
 _REPO_ROOT = Path(__file__).resolve().parents[2]
+"""The repo root. This value assumes that the package runs from the repo (editable install)."""
 
 
 def data_root() -> UPath:
@@ -105,7 +106,8 @@ def _resolve(key: str) -> UPath:
     """Return the path of one key under the data root.
 
     Raises:
-        ValueError: If the key is empty, absolute, holds a protocol, or holds ``..``.
+        ValueError: If the key is empty, absolute, or holds a protocol, or if a part of the key
+            is empty or ends in ``.`` or a space.
     """
     parts = key.split("/")
     if (
@@ -113,7 +115,7 @@ def _resolve(key: str) -> UPath:
         or key.startswith(("/", "\\"))
         or "\\" in key
         or _PROTOCOL.match(key)
-        or any(part in {"", ".", ".."} for part in parts)
+        or any(not part or part.endswith((".", " ")) for part in parts)
     ):
         msg = f"Key {key!r} is not valid. Use a relative key such as 'raw/espn/2026/file.json'."
         raise ValueError(msg)

@@ -57,6 +57,11 @@ def test_filled_season_file_is_valid() -> None:
     assert config.games[1].home_team is None
 
 
+def test_game_id_is_case_sensitive() -> None:
+    config = parse_season(FILLED.replace('game_id = "g2"', 'game_id = "G1"'))
+    assert [game.game_id for game in config.games] == ["g1", "G1"]
+
+
 def test_text_is_stripped() -> None:
     config = parse_season(FILLED.replace('home_team = "Home"', 'home_team = "  Home "'))
     assert config.games[0].home_team == "Home"
@@ -80,6 +85,10 @@ def test_text_is_stripped() -> None:
         ('home_team = "Home"', 'home_team = ""'),
         ('home_team = "Home"', 'home_team = " <team> "'),
         ('game_id = "g2"', 'game_id = "g1"'),
+        ('bowl_name = "Test Bowl"', 'bowl_name = "<name> Bowl"'),
+        ('home_team = "Home"', 'home_team = "Home <team>"'),
+        ("kickoff_utc = 2026-12-13T17:00:00+00:00", "kickoff_utc = 2026-12-13T12:00:00-05:00"),
+        ("first_lock_utc = 2026-12-13T17:00:00Z", "first_lock_utc = 2026-12-13T18:00:00+01:00"),
     ],
 )
 def test_bad_season_file_fails(old: str, new: str) -> None:

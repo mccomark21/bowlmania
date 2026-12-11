@@ -20,7 +20,7 @@ tiebreaker = false
 # The lock rule: "all_at_first_kickoff" or "per_game_at_kickoff".
 rule = "all_at_first_kickoff"
 # Add the lock time when ESPN posts it:
-# first_lock_utc = <TOML datetime with a UTC offset, no quotes>
+# first_lock_utc = <TOML datetime in UTC that ends in Z, no quotes>
 
 # Add one [[games]] block for each bowl game after ESPN posts the bowl list:
 # [[games]]
@@ -28,4 +28,4 @@ rule = "all_at_first_kickoff"
 # bowl_name = "<name>"
 # home_team = "<team>"
 # away_team = "<team>"
-# kickoff_utc = <TOML datetime with a UTC offset, no quotes>
+# kickoff_utc = <TOML datetime in UTC that ends in Z, no quotes>
