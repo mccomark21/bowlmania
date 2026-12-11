@@ -2,10 +2,13 @@
 
 The free CFBD key allows 1,000 calls a month. The client guards that budget:
 
+- Before its first data call, the client calls ``/info`` and reads ``remainingCalls``.
+  If that call fails or gives no valid value, the client makes no data call.
 - Each response carries ``X-CallLimit-Remaining``. When the last value is below the floor,
   the client refuses the next call.
-- Each client instance makes at most ``max_calls`` calls. One CLI run uses one client.
-- A response with no valid ``X-CallLimit-Remaining`` header stops all later calls.
+- Each client instance makes at most ``max_calls`` calls, ``/info`` included.
+  One CLI run uses one client, also for a range of seasons.
+- A data response with no valid ``X-CallLimit-Remaining`` header stops all later calls.
 
 The adapter reads a raw file from storage when it exists, and calls the API only when
 the file does not exist or when ``refresh`` is set.
@@ -59,9 +62,9 @@ class CfbdClient:
         Args:
             api_key: The CFBD API key.
             transport: The function that sends one request. Tests give a fake one.
-            min_remaining: The floor. The client refuses a call when the last
-                ``X-CallLimit-Remaining`` value is below this number.
-            max_calls: The most calls that this client makes.
+            min_remaining: The floor. The client refuses a call when the last remaining
+                call count, from ``/info`` or ``X-CallLimit-Remaining``, is below this number.
+            max_calls: The most calls that this client makes, ``/info`` included.
 
         Raises:
             ValueError: If the key is empty, or if a limit is negative.
@@ -79,6 +82,7 @@ class CfbdClient:
         self.calls = 0
         self.remaining: int | None = None
         self._header_missing = False
+        self._info_state: str = "unchecked"
 
     @classmethod
     def from_env(cls) -> CfbdClient:
@@ -96,11 +100,20 @@ class CfbdClient:
             raise CfbdError(msg)
         return cls(key)
 
-    def _check_budget(self, url: str) -> None:
+    def _check_cap(self, url: str) -> None:
         if self.calls >= self.max_calls:
             msg = (
                 f"The client refused {url}: this run made {self.calls} calls, "
                 f"and the cap is {self.max_calls}. The client made no call."
+            )
+            raise CallBudgetError(msg)
+
+    def _check_budget(self, url: str) -> None:
+        self._check_cap(url)
+        if self._info_state != "ok":
+            msg = (
+                f"The client refused {url}: the /info call did not give the remaining "
+                "call count, so the remaining budget is not known. The client made no call."
             )
             raise CallBudgetError(msg)
         if self._header_missing:
@@ -110,7 +123,7 @@ class CfbdClient:
                 "The client made no call."
             )
             raise CallBudgetError(msg)
-        if self.remaining is not None and self.remaining < self.min_remaining:
+        if self.remaining is None or self.remaining < self.min_remaining:
             msg = (
                 f"The client refused {url}: CFBD reports {self.remaining} calls left this month, "
                 f"and the floor is {self.min_remaining}. The client made no call."
@@ -132,15 +145,45 @@ class CfbdClient:
             CfbdError: If the status is not 200.
         """
         url = f"{BASE_URL}{path}?{urlencode(params)}"
+        if self._info_state == "unchecked":
+            self._read_info()
         self._check_budget(url)
-        headers = {"Authorization": f"Bearer {self._api_key}", "Accept": "application/json"}
         self.calls += 1
-        response = self._transport(url, headers)
+        response = self._transport(url, self._headers())
         self._read_remaining(response.headers)
         if response.status != 200:  # noqa: PLR2004 -- 200 is the HTTP OK status.
             msg = f"CFBD returned status {response.status} for {url}."
             raise CfbdError(msg)
         return response.body
+
+    def _headers(self) -> dict[str, str]:
+        return {"Authorization": f"Bearer {self._api_key}", "Accept": "application/json"}
+
+    def _read_info(self) -> None:
+        """Call ``/info`` once and read ``remainingCalls``.
+
+        The call counts against the cap. One probe on 2026-12-11 saw that ``/info`` did not
+        count against the CFBD budget, but the client does not depend on that.
+        If the call fails or gives no valid value, the client makes no later call.
+        """
+        url = f"{BASE_URL}/info"
+        self._check_cap(url)
+        self._info_state = "failed"
+        self.calls += 1
+        response = self._transport(url, self._headers())
+        if response.status != 200:  # noqa: PLR2004 -- 200 is the HTTP OK status.
+            return
+        try:
+            info: object = json.loads(response.body)
+        except json.JSONDecodeError:
+            return
+        if not isinstance(info, dict):
+            return
+        value = cast("dict[str, object]", info).get("remainingCalls")
+        if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+            return
+        self.remaining = value
+        self._info_state = "ok"
 
     def _read_remaining(self, headers: Mapping[str, str]) -> None:
         value = headers.get(REMAINING_HEADER, "").strip()
@@ -241,7 +284,15 @@ def _rows(data: bytes, file: str) -> list[dict[str, Any]]:
 
 
 def _is_fbs_game(row: Mapping[str, Any]) -> bool:
-    return row.get("homeClassification") == FBS and row.get("awayClassification") == FBS
+    """Return whether both teams are FBS. A missing classification raises an error."""
+    for field in ("homeClassification", "awayClassification"):
+        if not isinstance(row.get(field), str) or not row[field]:
+            msg = (
+                f"CFBD game {row.get('id')!r} has no {field}. "
+                "The adapter cannot tell if the game is FBS vs FBS."
+            )
+            raise CfbdError(msg)
+    return row["homeClassification"] == FBS and row["awayClassification"] == FBS
 
 
 class CfbdAdapter(SourceAdapter):
@@ -257,14 +308,15 @@ class CfbdAdapter(SourceAdapter):
         self,
         *,
         refresh: bool = False,
-        client_factory: Callable[[], CfbdClient] = CfbdClient.from_env,
+        client_factory: Callable[[], CfbdClient] | None = None,
     ) -> None:
         """Make an adapter.
 
         Args:
             refresh: If True, call the API for each file, also when the raw file exists.
-            client_factory: The function that makes the client. The adapter calls it only
-                when it must make a call, so a run that reads only raw files needs no key.
+            client_factory: The function that makes the client. The default is
+                ``CfbdClient.from_env``. The adapter calls it only when it must make a call,
+                so a run that reads only raw files needs no key.
         """
         self.refresh = refresh
         self._client_factory = client_factory
@@ -272,7 +324,8 @@ class CfbdAdapter(SourceAdapter):
 
     def _get_client(self) -> CfbdClient:
         if self._client is None:
-            self._client = self._client_factory()
+            factory = self._client_factory or CfbdClient.from_env
+            self._client = factory()
         return self._client
 
     def fetch(self, season: int) -> None:
@@ -349,14 +402,22 @@ class CfbdAdapter(SourceAdapter):
         )
 
 
+def _bowl_name(row: Mapping[str, Any]) -> str:
+    """Return the bowl name from the notes field. A null or empty note raises an error."""
+    notes = row.get("notes")
+    if not isinstance(notes, str) or not notes.strip():
+        msg = f"CFBD game {row.get('id')!r} has no bowl name in the notes field: {notes!r}."
+        raise CfbdError(msg)
+    return notes
+
+
 def _games_table(season: int, games: list[dict[str, Any]]) -> pd.DataFrame:
     kickoffs = pd.Series([_optional_text(row, "startDate") for row in games], dtype="str")
     return pd.DataFrame(
         {
             "season": pd.Series([season] * len(games), dtype="int64"),
             "game_id": pd.Series([str(_integer(row, "id")) for row in games], dtype="str"),
-            # The bowl name comes from the notes field. A null note fails the schema.
-            "bowl_name": pd.Series([_optional_text(row, "notes") for row in games], dtype="str"),
+            "bowl_name": pd.Series([_bowl_name(row) for row in games], dtype="str"),
             "kickoff_utc": pd.to_datetime(kickoffs, utc=True).astype("datetime64[ns, UTC]"),
             "home_team": pd.Series([_text(row, "homeTeam") for row in games], dtype="str"),
             "away_team": pd.Series([_text(row, "awayTeam") for row in games], dtype="str"),

@@ -2,7 +2,7 @@
 
 Ruff rule TID251 bans the HTTP modules in every other module. Each source gets
 ``get`` as its transport, so a test can give a fake transport instead.
-``tests/test_http_module.py`` checks the imports of this module.
+``tests/test_network.py`` checks the imports of this module.
 """
 
 from __future__ import annotations

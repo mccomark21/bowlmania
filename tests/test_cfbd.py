@@ -102,22 +102,33 @@ PATH_TO_FILE = {
 }
 
 
+INFO_URL = "https://api.collegefootballdata.com/info"
+
+
 class FakeTransport:
-    """Answer each request from FILES, and record each URL."""
+    """Answer ``/info`` with INFO, answer each data request from FILES, and record each URL."""
 
     def __init__(
         self,
         remaining: list[str | None] | None = None,
         files: Mapping[str, list[dict[str, Any]]] = FILES,
         status: int = 200,
+        info: bytes = b'{"remainingCalls": 900}',
+        info_status: int = 200,
     ) -> None:
+        self.all_urls: list[str] = []
         self.urls: list[str] = []
         self.headers: list[Mapping[str, str]] = []
         self._remaining = remaining or []
         self._files = files
         self._status = status
+        self._info = info
+        self._info_status = info_status
 
     def __call__(self, url: str, headers: Mapping[str, str]) -> Response:
+        self.all_urls.append(url)
+        if url == INFO_URL:
+            return Response(status=self._info_status, body=self._info, headers={})
         self.urls.append(url)
         self.headers.append(headers)
         path = url.removeprefix("https://api.collegefootballdata.com").split("?")[0]
@@ -171,11 +182,13 @@ def test_floor_allows_a_call_at_the_floor() -> None:
 
 def test_cap_refuses_the_call_after_the_cap_and_makes_no_call() -> None:
     transport = FakeTransport()
-    client = _client(transport, max_calls=2)
+    client = _client(transport, max_calls=3)
     client.get("/games", {"year": SEASON})
     client.get("/lines", {"year": SEASON})
-    with pytest.raises(CallBudgetError, match="cap is 2"):
+    with pytest.raises(CallBudgetError, match="cap is 3"):
         client.get("/ratings/sp", {"year": SEASON})
+    # The /info call counts against the cap.
+    assert transport.all_urls == [INFO_URL, *transport.urls]
     assert len(transport.urls) == 2
 
 
@@ -183,7 +196,61 @@ def test_cap_of_zero_makes_no_call() -> None:
     transport = FakeTransport()
     with pytest.raises(CallBudgetError):
         _client(transport, max_calls=0).get("/games", {"year": SEASON})
+    assert transport.all_urls == []
+
+
+def test_cap_of_one_makes_only_the_info_call() -> None:
+    transport = FakeTransport()
+    with pytest.raises(CallBudgetError, match="cap is 1"):
+        _client(transport, max_calls=1).get("/games", {"year": SEASON})
+    assert transport.all_urls == [INFO_URL]
+
+
+def test_floor_guards_the_first_call_of_a_run() -> None:
+    # The reviewer's input: CFBD reports 50 calls left, and the floor is 100.
+    transport = FakeTransport(info=b'{"remainingCalls": 50}')
+    with pytest.raises(CallBudgetError, match="50 calls left"):
+        _client(transport, min_remaining=100).get("/games", {"year": SEASON})
     assert transport.urls == []
+
+
+def test_many_runs_below_the_floor_make_no_data_call() -> None:
+    transport = FakeTransport(info=b'{"remainingCalls": 50}')
+    for _ in range(27):
+        with pytest.raises(CallBudgetError):
+            _client(transport, min_remaining=100).get("/games", {"year": SEASON})
+    assert transport.urls == []
+
+
+@pytest.mark.parametrize(
+    ("info", "status"),
+    [
+        (b'{"remainingCalls": 900}', 500),
+        (b"not json", 200),
+        (b"[]", 200),
+        (b"{}", 200),
+        (b'{"remainingCalls": null}', 200),
+        (b'{"remainingCalls": "900"}', 200),
+        (b'{"remainingCalls": true}', 200),
+        (b'{"remainingCalls": -1}', 200),
+        (b'{"remainingCalls": 900.5}', 200),
+    ],
+)
+def test_bad_info_makes_no_data_call(info: bytes, status: int) -> None:
+    transport = FakeTransport(info=info, info_status=status)
+    client = _client(transport)
+    for _ in range(2):
+        with pytest.raises(CallBudgetError, match="/info"):
+            client.get("/games", {"year": SEASON})
+    assert transport.all_urls == [INFO_URL]
+
+
+def test_info_is_called_once_for_each_client() -> None:
+    transport = FakeTransport()
+    client = _client(transport)
+    client.get("/games", {"year": SEASON})
+    client.get("/lines", {"year": SEASON})
+    assert transport.all_urls.count(INFO_URL) == 1
 
 
 @pytest.mark.parametrize("value", [None, "", "many", "-5"])
@@ -198,7 +265,7 @@ def test_missing_or_bad_remaining_header_refuses_the_next_call(value: str | None
 
 def test_error_status_counts_as_a_call_and_raises() -> None:
     transport = FakeTransport(status=429)
-    client = _client(transport, max_calls=1)
+    client = _client(transport, max_calls=2)
     with pytest.raises(CfbdError, match="status 429"):
         client.get("/games", {"year": SEASON})
     with pytest.raises(CallBudgetError):
@@ -283,7 +350,7 @@ def test_bad_response_is_not_cached(data_root: UPath) -> None:
 def test_budget_error_stops_the_fetch(data_root: UPath) -> None:
     transport = FakeTransport()
     with pytest.raises(CallBudgetError):
-        _adapter(transport, max_calls=2).fetch(SEASON)
+        _adapter(transport, max_calls=3).fetch(SEASON)
     assert len(transport.urls) == 2
 
 
@@ -358,9 +425,21 @@ def test_season_with_no_lines_or_fpi(data_root: UPath) -> None:
     assert "fpi" not in set(tables.read_table("ratings", SEASON, "cfbd")["system"])
 
 
-def test_null_bowl_name_fails_the_schema(data_root: UPath) -> None:
-    _write_raw({**FILES, "games_postseason.json": [_game(1, "Alpha", "Bravo", notes=None)]})
-    with pytest.raises(pandera.errors.SchemaErrors):
+@pytest.mark.parametrize("notes", [None, "", "  ", 5])
+def test_missing_bowl_name_raises_a_clear_error(data_root: UPath, notes: object) -> None:
+    _write_raw({**FILES, "games_postseason.json": [_game(77, "Alpha", "Bravo", notes=notes)]})
+    with pytest.raises(CfbdError, match="game 77 has no bowl name"):
+        CfbdAdapter(client_factory=CfbdClient.from_env).ingest(SEASON)
+
+
+@pytest.mark.parametrize("field", ["homeClassification", "awayClassification"])
+@pytest.mark.parametrize("value", [None, ""])
+def test_missing_classification_raises_a_clear_error(
+    data_root: UPath, field: str, value: object
+) -> None:
+    game = _game(78, "Alpha", "Bravo", **{field: value})
+    _write_raw({**FILES, "games_postseason.json": [game]})
+    with pytest.raises(CfbdError, match=f"game 78 has no {field}"):
         CfbdAdapter(client_factory=CfbdClient.from_env).ingest(SEASON)
 
 
@@ -395,6 +474,52 @@ def test_cli_ingest_reads_the_cache_with_no_key(data_root: UPath) -> None:
     result = CliRunner().invoke(app, ["ingest", "--season", str(SEASON)])
     assert result.exit_code == 0, result.output
     assert "interim/2024/games__cfbd.parquet" in result.output
+
+
+def test_cli_ingest_range_uses_one_client(
+    data_root: UPath, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    transport = FakeTransport()
+    made: list[CfbdClient] = []
+
+    def factory() -> CfbdClient:
+        made.append(_client(transport))
+        return made[-1]
+
+    monkeypatch.setattr(CfbdClient, "from_env", factory)
+    result = CliRunner().invoke(app, ["ingest", "--season", "2023", "--to", "2024"])
+    assert result.exit_code == 0, result.output
+    assert len(made) == 1
+    assert transport.all_urls.count(INFO_URL) == 1
+    assert len(transport.urls) == 12
+    assert "interim/2023/games__cfbd.parquet" in result.output
+    assert "interim/2024/games__cfbd.parquet" in result.output
+
+
+def test_cli_ingest_range_shares_the_cap(data_root: UPath, monkeypatch: pytest.MonkeyPatch) -> None:
+    transport = FakeTransport()
+    monkeypatch.setattr(CfbdClient, "from_env", lambda: _client(transport, max_calls=8))
+    result = CliRunner().invoke(app, ["ingest", "--season", "2023", "--to", "2024"])
+    assert result.exit_code == 1
+    assert "Season 2024" in result.output
+    assert "cap is 8" in result.output
+    assert len(transport.all_urls) == 8
+
+
+def test_cli_ingest_rejects_a_backward_range(data_root: UPath) -> None:
+    result = CliRunner().invoke(app, ["ingest", "--season", "2024", "--to", "2023"])
+    assert result.exit_code == 1
+    assert "before" in result.output
+
+
+def test_cli_ingest_prints_a_schema_error_with_no_traceback(data_root: UPath) -> None:
+    srs = [{"team": "Alpha", "rating": 7.0}, {"team": "Alpha", "rating": 8.0}]
+    _write_raw({**FILES, "ratings_srs.json": srs})
+    result = CliRunner().invoke(app, ["ingest", "--season", str(SEASON)])
+    assert result.exit_code == 1
+    assert "breaks its schema" in result.output
+    assert "Traceback" not in result.output
+    assert isinstance(result.exception, SystemExit)
 
 
 def test_cli_ingest_without_cache_or_key_fails_clearly(data_root: UPath) -> None:
